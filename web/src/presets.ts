@@ -1,0 +1,194 @@
+// 예제 모델 모음 — 강의 검산 기준값을 재현하는 .srn 프로그램들.
+// 각 예제의 기댓값은 슬라이드 과정 강사용 검산표와 일치한다.
+
+export interface Preset { id: string; name: string; code: string; note: string }
+
+const curveList = "[0,1,2,3,4,5,6,7,8,9,10,12,15,20,25,30,40,50,60]";
+
+export const PRESETS: Preset[] = [
+  {
+    id: "curve_up",
+    name: "장비 한 대 · 작동 시작 곡선 (0–60h)",
+    note: "수렴값 10/11 = 0.909091",
+    code: `// 장비 한 대: 작동 상태에서 시작한 가용도 곡선
+net single {
+    place Up tokens 1;
+    place Down tokens 0;
+    timed Fail   { in Up;    out Down; mean 100; }
+    timed Repair { in Down;  out Up;   mean 10;  }
+    reward avail = P{ #Up == 1 };
+}
+solve transient single.avail at ${curveList};`,
+  },
+  {
+    id: "curve_down",
+    name: "장비 한 대 · 고장 시작 곡선 (0–60h)",
+    note: "t=10에서 0.606481",
+    code: `// 장비 한 대: 고장 상태에서 시작한 가용도 곡선
+net single {
+    place Up tokens 0;
+    place Down tokens 1;
+    timed Fail   { in Up;    out Down; mean 100; }
+    timed Repair { in Down;  out Up;   mean 10;  }
+    reward avail = P{ #Up == 1 };
+}
+solve transient single.avail at ${curveList};`,
+  },
+  {
+    id: "integral_down",
+    name: "장비 한 대 · 고장 시작: 시점값과 기대 가동시간",
+    note: "t=10 → 0.606481, ∫₀¹⁰ → 3.577447",
+    code: `// 시점 확률과 첫 10시간의 기대 가동시간(누적 보상) 비교
+net single {
+    place Up tokens 0;
+    place Down tokens 1;
+    timed Fail   { in Up;    out Down; mean 100; }
+    timed Repair { in Down;  out Up;   mean 10;  }
+    reward avail = P{ #Up == 1 };
+}
+solve transient single.avail at [10, 200];
+solve integral single.avail from 0 to 10;`,
+  },
+  {
+    id: "repair_sensitivity",
+    name: "정상상태 · 평균 수리시간 10 vs 20",
+    note: "0.909091 vs 0.833333",
+    code: `// 평균 수리시간을 바꿔 장기 가용도 비교
+param fail_mean = 100;
+
+net repair10 {
+    place Up tokens 1;
+    place Down tokens 0;
+    timed Fail   { in Up;    out Down; mean fail_mean; }
+    timed Repair { in Down;  out Up;   mean 10; }
+    reward avail = P{ #Up == 1 };
+}
+net repair20 {
+    place Up tokens 1;
+    place Down tokens 0;
+    timed Fail   { in Up;    out Down; mean fail_mean; }
+    timed Repair { in Down;  out Up;   mean 20; }
+    reward avail = P{ #Up == 1 };
+}
+solve stationary repair10.avail;
+solve stationary repair20.avail;`,
+  },
+  {
+    id: "two_machines",
+    name: "장비 두 대 · 수리인력 1 vs 2",
+    note: "0.983607/1.803279 vs 0.991736/1.818182",
+    code: `// 공유 수리인력 모델. Fail은 infinite-server(작동 대수만큼 독립 고장).
+param fail_mean = 100;
+param repair_mean = 10;
+
+net crew1 {
+    place Up tokens 2;
+    place Down tokens 0;
+    place Crew tokens 1;
+    timed Fail   { in Up; out Down; mean fail_mean; server infinite; }
+    timed Repair { in Down, Crew; out Up, Crew; mean repair_mean; }
+    reward any_up = P{ #Up > 0 };
+    reward mean_up = E{ #Up };
+}
+net crew2 {
+    place Up tokens 2;
+    place Down tokens 0;
+    place Crew tokens 2;
+    timed Fail   { in Up; out Down; mean fail_mean; server infinite; }
+    timed Repair { in Down, Crew; out Up, Crew; mean repair_mean; server infinite; }
+    reward any_up = P{ #Up > 0 };
+    reward mean_up = E{ #Up };
+}
+solve stationary crew1.any_up;
+solve stationary crew1.mean_up;
+solve stationary crew2.any_up;
+solve stationary crew2.mean_up;
+solve invariants crew1;`,
+  },
+  {
+    id: "erlang",
+    name: "지수 수리 vs Erlang(2단계) 수리",
+    note: "같은 평균 10h, 시점별 완료확률 비교",
+    code: `// 평균 10시간의 지수 수리와 5+5시간 2단계(Erlang-2) 수리 비교.
+// 고장 상태에서 시작하고 수리 완료(Done)에서 멈춘다.
+net exp_fix {
+    place Broken tokens 1;
+    place Done tokens 0;
+    timed Fix { in Broken; out Done; mean 10; }
+    reward done = P{ #Done == 1 };
+}
+net erlang_fix {
+    place Broken tokens 1;
+    place Phase tokens 0;
+    place Done tokens 0;
+    timed Step1 { in Broken; out Phase; mean 5; }
+    timed Step2 { in Phase;  out Done;   mean 5; }
+    reward done = P{ #Done == 1 };
+}
+solve transient exp_fix.done at [5, 10, 20];
+solve transient erlang_fix.done at [5, 10, 20];`,
+  },
+  {
+    id: "mm12",
+    name: "유한 대기열 M/M/1/2",
+    note: "만원 0.262295 · 평균 0.852459 · 처리율 0.590164",
+    code: `// 용량 2(서비스 중 포함). 도착은 guard로 만원 차단, 서비스는 싱크로 빠진다.
+net mm12 {
+    place Sys tokens 0;
+    timed Arrive { out Sys; rate 0.8; guard #Sys < 2; }
+    timed Serve  { in Sys; mean 1; }
+    reward full       = P{ #Sys == 2 };
+    reward mean_n     = E{ #Sys };
+    reward throughput = E{ rate(Serve) };
+}
+solve stationary mm12.full;
+solve stationary mm12.mean_n;
+solve stationary mm12.throughput;`,
+  },
+  {
+    id: "branch_priority",
+    name: "즉시 전이 · 가중치 분기와 우선순위",
+    note: "1/4·3/4 분기, 우선순위가 가중치를 무시",
+    code: `// 같은 우선순위에서는 가중치 비율로 분기한다(1/4 : 3/4).
+net branch {
+    place Start tokens 1;
+    place A tokens 0;
+    place B tokens 0;
+    immediate GoA { in Start; out A; weight 1; }
+    immediate GoB { in Start; out B; weight 3; }
+    reward pa = P{ #A == 1 };
+    reward pb = P{ #B == 1 };
+}
+// 우선순위가 높은 쪽이 활성이면 그 경로로 간다(가중치 무시).
+net prio {
+    place Start tokens 1;
+    place A tokens 0;
+    place B tokens 0;
+    immediate GoA { in Start; out A; weight 9; priority 1; }
+    immediate GoB { in Start; out B; weight 1; priority 2; }
+    reward pa = P{ #A == 1 };
+    reward pb = P{ #B == 1 };
+}
+solve stationary branch.pa;
+solve stationary branch.pb;
+solve stationary prio.pa;
+solve stationary prio.pb;`,
+  },
+  {
+    id: "mtta",
+    name: "흡수 모델과 평균 흡수시간 (MTTA)",
+    note: "경쟁 고장이 있는 생존 모델",
+    code: `// 치명 고장(Fail→Dead, 흡수)과 수리 가능 고장(Crash→Down)이 경쟁한다.
+net survivor {
+    place Up tokens 1;
+    place Down tokens 0;
+    place Dead tokens 0;
+    timed Fail   { in Up; out Dead; mean 100; }
+    timed Crash  { in Up; out Down; rate 0.001; }
+    timed Repair { in Down; out Up; mean 10; }
+    reward alive = P{ #Up == 1 };
+}
+solve transient survivor.alive at [10, 100, 1000];
+solve mtta survivor;`,
+  },
+];

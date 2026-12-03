@@ -1,0 +1,24 @@
+// 즉시 전이 — 같은 우선순위에서는 가중치 비율로 분기한다(1/4 : 3/4).
+net branch {
+    place Start tokens 1;
+    place A tokens 0;
+    place B tokens 0;
+    immediate GoA { in Start; out A; weight 1; }
+    immediate GoB { in Start; out B; weight 3; }
+    reward pa = P{ #A == 1 };
+    reward pb = P{ #B == 1 };
+}
+// 우선순위가 높은 쪽이 활성이면 그 경로로 간다(가중치 무시).
+net prio {
+    place Start tokens 1;
+    place A tokens 0;
+    place B tokens 0;
+    immediate GoA { in Start; out A; weight 9; priority 1; }
+    immediate GoB { in Start; out B; weight 1; priority 2; }
+    reward pa = P{ #A == 1 };
+    reward pb = P{ #B == 1 };
+}
+solve stationary branch.pa;
+solve stationary branch.pb;
+solve stationary prio.pa;
+solve stationary prio.pb;

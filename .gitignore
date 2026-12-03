@@ -1,0 +1,7 @@
+/target
+node_modules/
+web/dist/
+web/node_modules/
+crates/srn-wasm/pkg
+.DS_Store
+*.log

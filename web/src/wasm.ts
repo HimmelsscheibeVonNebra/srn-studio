@@ -1,0 +1,45 @@
+// srn-wasm 로더 — pkg는 빌드 시 crates/srn-wasm/pkg에서 직접 불러온다.
+import init, { run_program as cjRunProgram, tg_state as cjTgState, tg_fire as cjTgFire } from "../../crates/srn-wasm/pkg/srn_wasm.js";
+
+export type RunOut =
+  | { kind: "transient"; net: string; reward: string; points: { t: number; v: number }[] }
+  | { kind: "stationary"; net: string; reward: string; value: number }
+  | { kind: "integral"; net: string; reward: string; from: number; to: number; value: number }
+  | { kind: "mtta"; net: string; value: number }
+  | { kind: "invariants"; net: string; invariants: { places: [string, number][]; initial_value: number }[] }
+  | { kind: "error"; solve: string; message: string };
+
+export interface PlaceInfo { name: string; tokens: number }
+export interface TransitionInfo {
+  name: string; kind: "timed" | "immediate"; rate: number; mean: number;
+  weight: number; priority: number; server: "single" | "infinite";
+  ins: [string, number][]; outs: [string, number][]; inhs: [string, number][];
+  has_guard: boolean; guard_text: string;
+}
+export interface NetOut {
+  name: string; places: PlaceInfo[]; transitions: TransitionInfo[];
+  layout: { places: [string, number, number][]; transitions: [string, number, number][]; width: number; height: number };
+  state_count: number; tangible_count: number; has_immediate: boolean;
+}
+export interface Output { ok: boolean; nets: NetOut[]; runs: RunOut[]; error: string | null }
+
+export interface EnabledT { transition: string; kind: string; in_max_priority: boolean }
+export interface TokenGameState { marking: number[]; place_names: string[]; enabled: EnabledT[]; vanishing: boolean }
+
+export async function initEngine(): Promise<number> {
+  const t0 = performance.now();
+  await init();
+  return (performance.now() - t0) / 1000;
+}
+
+export function runProgram(src: string): Output {
+  return JSON.parse(cjRunProgram(src)) as Output;
+}
+
+export function tgState(src: string, marking: number[]): TokenGameState | { error: string } {
+  return JSON.parse(cjTgState(src, JSON.stringify(marking)));
+}
+
+export function tgFire(src: string, marking: number[], transition: string): TokenGameState | { error: string } {
+  return JSON.parse(cjTgFire(src, JSON.stringify(marking), transition));
+}

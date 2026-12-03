@@ -1,0 +1,19 @@
+// 평균 10시간의 지수 수리와 5+5시간 2단계(Erlang-2) 수리 비교.
+// 고장 상태에서 시작하고 수리 완료(Done)에서 멈춘다.
+// 5/10/20h → 지수 0.393469/0.632121/0.864665, Erlang 0.264241/0.593994/0.908422
+net exp_fix {
+    place Broken tokens 1;
+    place Done tokens 0;
+    timed Fix { in Broken; out Done; mean 10; }
+    reward done = P{ #Done == 1 };
+}
+net erlang_fix {
+    place Broken tokens 1;
+    place Phase tokens 0;
+    place Done tokens 0;
+    timed Step1 { in Broken; out Phase; mean 5; }
+    timed Step2 { in Phase;  out Done;   mean 5; }
+    reward done = P{ #Done == 1 };
+}
+solve transient exp_fix.done at [5, 10, 20];
+solve transient erlang_fix.done at [5, 10, 20];

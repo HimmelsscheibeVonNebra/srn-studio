@@ -1,0 +1,13 @@
+[workspace]
+resolver = "2"
+members = ["crates/srn-core", "crates/srn-cli", "crates/srn-wasm"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/HimmelsscheibeVonNebra/srn-studio"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

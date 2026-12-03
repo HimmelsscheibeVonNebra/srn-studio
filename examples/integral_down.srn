@@ -1,0 +1,11 @@
+// 시점 확률과 첫 10시간의 기대 가동시간(누적 보상) 비교
+// t=10 → 0.606481, ∫₀¹⁰ → 3.577447
+net single {
+    place Up tokens 0;
+    place Down tokens 1;
+    timed Fail   { in Up;    out Down; mean 100; }
+    timed Repair { in Down;  out Up;   mean 10;  }
+    reward avail = P{ #Up == 1 };
+}
+solve transient single.avail at [10, 200];
+solve integral single.avail from 0 to 10;

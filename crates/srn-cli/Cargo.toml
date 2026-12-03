@@ -1,0 +1,15 @@
+[package]
+name = "srn-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "srn-studio 명령줄 실행기: .srn 모델을 읽어 결과를 출력한다"
+
+[[bin]]
+name = "srn"
+path = "src/main.rs"
+
+[dependencies]
+srn-core = { path = "../srn-core" }
+serde_json = { workspace = true }

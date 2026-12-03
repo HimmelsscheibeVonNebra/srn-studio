@@ -1,0 +1,14 @@
+// 유한 대기열 M/M/1/2 — 용량 2(서비스 중 포함).
+// 도착은 guard로 만원 차단, 서비스는 싱크로 빠진다.
+// 만원 0.262295 · 평균고객 0.852459 · 처리율 0.590164
+net mm12 {
+    place Sys tokens 0;
+    timed Arrive { out Sys; rate 0.8; guard #Sys < 2; }
+    timed Serve  { in Sys; mean 1; }
+    reward full       = P{ #Sys == 2 };
+    reward mean_n     = E{ #Sys };
+    reward throughput = E{ rate(Serve) };
+}
+solve stationary mm12.full;
+solve stationary mm12.mean_n;
+solve stationary mm12.throughput;

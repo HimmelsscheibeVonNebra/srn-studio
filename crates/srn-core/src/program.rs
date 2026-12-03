@@ -1,0 +1,461 @@
+//! 전체 실행 오케스트레이션: DSL 소스 → 해석 결과(JSON 직렬화형).
+//! CLI와 WASM이 공유하는 유일한 진입점이다.
+
+use crate::analysis;
+use crate::expr::EvalCtx;
+use crate::lang::{self, Agg, SolveSpec};
+use crate::model::{Marking, Net, ServerSem, TKind};
+use crate::reach;
+use crate::semantics;
+use crate::structs;
+use serde::Serialize;
+
+const TRANSIENT_EPS: f64 = 1e-12;
+const INTEGRAL_TOL: f64 = 1e-9;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum RunOut {
+    Transient {
+        net: String,
+        reward: String,
+        points: Vec<Point>,
+    },
+    Stationary {
+        net: String,
+        reward: String,
+        value: f64,
+    },
+    Integral {
+        net: String,
+        reward: String,
+        from: f64,
+        to: f64,
+        value: f64,
+    },
+    Mtta {
+        net: String,
+        value: f64,
+    },
+    Invariants {
+        net: String,
+        invariants: Vec<structs::Invariant>,
+    },
+    /// 개별 solve의 오류. 전체 프로그램을 죽이지 않고 결과에 섞어 돌려준다.
+    Error {
+        solve: String,
+        message: String,
+    },
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Point {
+    pub t: f64,
+    pub v: f64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TransitionInfo {
+    pub name: String,
+    pub kind: &'static str,
+    /// timed: rate. immediate: 0.
+    pub rate: f64,
+    pub mean: f64,
+    pub weight: f64,
+    pub priority: i64,
+    pub server: &'static str,
+    pub ins: Vec<(String, u32)>,
+    pub outs: Vec<(String, u32)>,
+    pub inhs: Vec<(String, u32)>,
+    pub has_guard: bool,
+    pub guard_text: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PlaceInfo {
+    pub name: String,
+    pub tokens: u32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct NetOut {
+    pub name: String,
+    pub places: Vec<PlaceInfo>,
+    pub transitions: Vec<TransitionInfo>,
+    /// UI 자동 배치 좌표(SVG viewBox 460×260 기준).
+    pub layout: Layout,
+    /// 도달 가능 마킹 수와 tangible 상태 수.
+    pub state_count: usize,
+    pub tangible_count: usize,
+    /// immediate 전이 포함 여부(토큰 게임 안내용).
+    pub has_immediate: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Layout {
+    pub places: Vec<(String, f64, f64)>,
+    pub transitions: Vec<(String, f64, f64)>,
+    pub width: f64,
+    pub height: f64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Output {
+    pub ok: bool,
+    pub nets: Vec<NetOut>,
+    pub runs: Vec<RunOut>,
+    pub error: Option<String>,
+}
+
+/// 전체 프로그램을 실행한다. net 블록 하나의 오류는 전체를 실패시키고,
+/// solve 하나의 오류는 RunOut::Error 항목으로 기록된다.
+pub fn run_program(src: &str) -> Output {
+    match run_program_inner(src) {
+        Ok(out) => out,
+        Err(e) => e,
+    }
+}
+
+fn run_program_inner(src: &str) -> Result<Output, Output> {
+    let ast = match lang::parse(src) {
+        Ok(a) => a,
+        Err(e) => {
+            return Err(Output {
+                ok: false,
+                nets: vec![],
+                runs: vec![],
+                error: Some(e.to_string()),
+            })
+        }
+    };
+    let program = match lang::compile(ast) {
+        Ok(p) => p,
+        Err(e) => {
+            return Err(Output {
+                ok: false,
+                nets: vec![],
+                runs: vec![],
+                error: Some(e.to_string()),
+            })
+        }
+    };
+
+    // net별 도달성 그래프를 지연 계산한다(여러 solve가 같은 net을 쓸 때 재사용).
+    let mut ctmc_cache: Vec<Option<reach::Ctmc>> = program.nets.iter().map(|_| None).collect();
+    let mut state_info: Vec<(usize, usize)> = program.nets.iter().map(|_| (0, 0)).collect();
+
+    let mut nets_out = Vec::new();
+    for cn in &program.nets {
+        let rg = match reach::reachability(&cn.net) {
+            Ok(r) => r,
+            Err(e) => {
+                return Err(Output {
+                    ok: false,
+                    nets: vec![],
+                    runs: vec![],
+                    error: Some(format!("net {}: {e}", cn.net.name)),
+                })
+            }
+        };
+        let tangible = rg.tangible_orig.len();
+        let total = rg.markings.len();
+        state_info[net_pos(&program, &cn.net.name)] = (total, tangible);
+        nets_out.push(net_info(&cn.net, total, tangible));
+    }
+
+    let mut runs = Vec::new();
+    for spec in &program.solves {
+        let describe = solve_desc(spec, &program);
+        if let Err(msg) = eval_solve(spec, &program, &mut ctmc_cache, &mut runs) {
+            runs.push(RunOut::Error { solve: describe, message: msg });
+        }
+    }
+
+    // 상태 수 정보를 net_info에 반영(위에서 채운 state_info 사용)
+    for (i, no) in nets_out.iter_mut().enumerate() {
+        let (total, tangible) = state_info[i];
+        no.state_count = total;
+        no.tangible_count = tangible;
+    }
+
+    Ok(Output { ok: true, nets: nets_out, runs, error: None })
+}
+
+fn net_pos(program: &lang::Program, name: &str) -> usize {
+    program.nets.iter().position(|n| n.net.name == name).unwrap()
+}
+
+fn solve_desc(spec: &SolveSpec, program: &lang::Program) -> String {
+    let net_name = |i: usize| program.nets[i].net.name.clone();
+    match spec {
+        SolveSpec::Transient { net, reward, .. } => {
+            format!("transient {}.{}", net_name(*net), program.nets[*net].rewards[*reward].name)
+        }
+        SolveSpec::Stationary { net, reward } => {
+            format!("stationary {}.{}", net_name(*net), program.nets[*net].rewards[*reward].name)
+        }
+        SolveSpec::Integral { net, reward, from, to } => {
+            format!("integral {}.{} [{from}..{to}]", net_name(*net), program.nets[*net].rewards[*reward].name)
+        }
+        SolveSpec::Mtta { net } => format!("mtta {}", net_name(*net)),
+        SolveSpec::Invariants { net } => format!("invariants {}", net_name(*net)),
+    }
+}
+
+fn eval_solve(
+    spec: &SolveSpec,
+    program: &lang::Program,
+    ctmc_cache: &mut Vec<Option<reach::Ctmc>>,
+    runs: &mut Vec<RunOut>,
+) -> Result<(), String> {
+    let net_name = |i: usize| program.nets[i].net.name.clone();
+    match spec {
+        SolveSpec::Transient { net, reward, times } => {
+            let ctmc = ctmc_of(program, *net, ctmc_cache)?;
+            let cn = &program.nets[*net];
+            let rdef = &cn.rewards[*reward];
+            let rvec = analysis::reward_vector(&cn.net, rdef, &ctmc.markings)?;
+            let mut points = Vec::with_capacity(times.len());
+            for &t in times {
+                let v = analysis::transient_reward(&ctmc, &rvec, t, TRANSIENT_EPS)?;
+                points.push(Point { t, v });
+            }
+            runs.push(RunOut::Transient {
+                net: net_name(*net),
+                reward: rdef.name.clone(),
+                points,
+            });
+        }
+        SolveSpec::Stationary { net, reward } => {
+            let ctmc = ctmc_of(program, *net, ctmc_cache)?;
+            let cn = &program.nets[*net];
+            let rdef = &cn.rewards[*reward];
+            let rvec = analysis::reward_vector(&cn.net, rdef, &ctmc.markings)?;
+            let v = analysis::stationary_reward(&ctmc, &rvec)?;
+            runs.push(RunOut::Stationary {
+                net: net_name(*net),
+                reward: rdef.name.clone(),
+                value: v,
+            });
+        }
+        SolveSpec::Integral { net, reward, from, to } => {
+            let ctmc = ctmc_of(program, *net, ctmc_cache)?;
+            let cn = &program.nets[*net];
+            let rdef = &cn.rewards[*reward];
+            let rvec = analysis::reward_vector(&cn.net, rdef, &ctmc.markings)?;
+            let v = analysis::reward_integral(&ctmc, &rvec, *from, *to, INTEGRAL_TOL)?;
+            runs.push(RunOut::Integral {
+                net: net_name(*net),
+                reward: rdef.name.clone(),
+                from: *from,
+                to: *to,
+                value: v,
+            });
+        }
+        SolveSpec::Mtta { net } => {
+            let ctmc = ctmc_of(program, *net, ctmc_cache)?;
+            let v = analysis::mtta(&ctmc)?;
+            runs.push(RunOut::Mtta { net: net_name(*net), value: v });
+        }
+        SolveSpec::Invariants { net } => {
+            let cn = &program.nets[*net];
+            runs.push(RunOut::Invariants {
+                net: net_name(*net),
+                invariants: structs::p_invariants(&cn.net),
+            });
+        }
+    }
+    Ok(())
+}
+
+fn ctmc_of<'a>(
+    program: &'a lang::Program,
+    net: usize,
+    cache: &'a mut Vec<Option<reach::Ctmc>>,
+) -> Result<&'a reach::Ctmc, String> {
+    if cache[net].is_none() {
+        let rg = reach::reachability(&program.nets[net].net)
+            .map_err(|e| format!("도달성 분석 실패: {e}"))?;
+        let ctmc = reach::eliminate_vanishing(&rg)?;
+        cache[net] = Some(ctmc);
+    }
+    Ok(cache[net].as_ref().unwrap())
+}
+
+fn net_info(net: &Net, state_count: usize, tangible_count: usize) -> NetOut {
+    let transitions = net
+        .transitions
+        .iter()
+        .map(|t| TransitionInfo {
+            name: t.name.clone(),
+            kind: match t.kind {
+                TKind::Timed => "timed",
+                TKind::Immediate => "immediate",
+            },
+            rate: net.timed_rate(t),
+            mean: t.mean,
+            weight: t.weight,
+            priority: t.priority,
+            server: match t.server {
+                ServerSem::Single => "single",
+                ServerSem::Infinite => "infinite",
+            },
+            ins: t.ins.iter().map(|&(p, m)| (net.places[p].name.clone(), m)).collect(),
+            outs: t.outs.iter().map(|&(p, m)| (net.places[p].name.clone(), m)).collect(),
+            inhs: t.inhs.iter().map(|&(p, m)| (net.places[p].name.clone(), m)).collect(),
+            has_guard: t.guard.is_some(),
+            guard_text: t.guard.as_ref().map(|g| g.render(net)).unwrap_or_default(),
+        })
+        .collect();
+    NetOut {
+        name: net.name.clone(),
+        places: net
+            .places
+            .iter()
+            .enumerate()
+            .map(|(i, p)| PlaceInfo { name: p.name.clone(), tokens: net.init[i] })
+            .collect(),
+        transitions,
+        layout: auto_layout(net),
+        state_count,
+        tangible_count,
+        has_immediate: reach::has_immediate(net),
+    }
+}
+
+/// 간단한 자동 배치: 장소는 타원 위에, 전이는 연결된 장소의 무게중심.
+fn auto_layout(net: &Net) -> Layout {
+    let w = 460.0;
+    let h = 260.0;
+    let np = net.places.len();
+    let mut places = Vec::with_capacity(np);
+    for (i, p) in net.places.iter().enumerate() {
+        if np == 1 {
+            places.push((p.name.clone(), w / 2.0, h / 2.0));
+        } else {
+            let ang = -std::f64::consts::FRAC_PI_2 + i as f64 * std::f64::consts::TAU / np as f64;
+            places.push((
+                p.name.clone(),
+                w / 2.0 + 150.0 * ang.cos(),
+                h / 2.0 + 85.0 * ang.sin(),
+            ));
+        }
+    }
+    let pos = |name: &str| -> Option<(f64, f64)> {
+        places.iter().find(|(n, _, _)| n == name).map(|&(_, x, y)| (x, y))
+    };
+    let mut transitions = Vec::new();
+    let nt = net.transitions.len();
+    for (ti, t) in net.transitions.iter().enumerate() {
+        let mut xs = Vec::new();
+        let mut ys = Vec::new();
+        for list in [&t.ins, &t.outs] {
+            for &(p, _) in list.iter() {
+                if let Some((x, y)) = pos(&net.places[p].name) {
+                    xs.push(x);
+                    ys.push(y);
+                }
+            }
+        }
+        // 아무 곳에도 붙지 않은 전이는 하단 중앙에 놓는다.
+        if xs.is_empty() {
+            transitions.push((t.name.clone(), w / 2.0, h - 30.0));
+            continue;
+        }
+        let cx: f64 = xs.iter().sum::<f64>() / xs.len() as f64;
+        let cy: f64 = ys.iter().sum::<f64>() / ys.len() as f64;
+        // 중심 방향으로 살짝 밀어내고, 같은 무게중심의 전이들은 세로로 충분히 벌린다.
+        let dx = cx - w / 2.0;
+        let dy = cy - h / 2.0;
+        let norm = (dx * dx + dy * dy).sqrt().max(1.0);
+        let x = cx + (dx / norm) * 20.0;
+        let y = cy + (dy / norm) * 20.0 + (ti as f64 - (nt as f64 - 1.0) / 2.0) * 72.0;
+        let x = x.clamp(40.0, w - 40.0);
+        let y = y.clamp(32.0, h - 32.0);
+        transitions.push((t.name.clone(), x, y));
+    }
+    Layout { places, transitions, width: w, height: h }
+}
+
+// ---------------- Token Game API ----------------
+
+#[derive(Debug, Clone, Serialize)]
+pub struct EnabledT {
+    pub transition: String,
+    pub kind: &'static str,
+    /// immediate면 활성 그룹(최고 우선순위) 소속 여부.
+    pub in_max_priority: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TokenGameState {
+    pub marking: Vec<u32>,
+    pub place_names: Vec<String>,
+    pub enabled: Vec<EnabledT>,
+    /// vanishing 마킹 여부(immediate가 곧바로 발화해야 함)
+    pub vanishing: bool,
+}
+
+pub fn token_game_state(net: &Net, marking: &Marking) -> TokenGameState {
+    let max_group = semantics::enabled_immediate_max_priority(net, marking);
+    let mut enabled = Vec::new();
+    for (i, t) in net.transitions.iter().enumerate() {
+        if !semantics::enabled(net, i, marking) {
+            continue;
+        }
+        if t.kind == TKind::Immediate && !max_group.contains(&i) {
+            enabled.push(EnabledT { transition: t.name.clone(), kind: "immediate", in_max_priority: false });
+        } else {
+            enabled.push(EnabledT {
+                transition: t.name.clone(),
+                kind: match t.kind {
+                    TKind::Timed => "timed",
+                    TKind::Immediate => "immediate",
+                },
+                in_max_priority: true,
+            });
+        }
+    }
+    TokenGameState {
+        marking: marking.clone(),
+        place_names: net.places.iter().map(|p| p.name.clone()).collect(),
+        enabled,
+        vanishing: !max_group.is_empty(),
+    }
+}
+
+pub fn token_game_fire(net: &Net, marking: &Marking, transition: &str) -> Result<Marking, String> {
+    let ti = net
+        .transition_id(transition)
+        .ok_or_else(|| format!("전이 {transition}이(가) 없습니다"))?;
+    if !semantics::enabled(net, ti, marking) {
+        return Err(format!("전이 {transition}은(는) 현재 마킹에서 활성이 아닙니다"));
+    }
+    Ok(semantics::fire(net, ti, marking))
+}
+
+/// 보상 집계 형태(확인용).
+pub fn agg_is_prob(agg: &Agg) -> bool {
+    matches!(agg, Agg::Prob(_))
+}
+
+/// 파서가 만든 net을 UI용 정보로 내보낸다(토큰 게임 초기 화면).
+pub fn compile_net(src: &str) -> Result<(Net, Vec<lang::RewardDef>), String> {
+    let ast = lang::parse(src).map_err(|e| e.to_string())?;
+    let program = lang::compile(ast).map_err(|e| e.to_string())?;
+    let cn = program
+        .nets
+        .into_iter()
+        .next()
+        .ok_or("net 정의가 없습니다")?;
+    Ok((cn.net, cn.rewards))
+}
+
+/// 마킹에서 보상 값을 계산한다(토큰 게임 패널 표시용).
+pub fn reward_at_marking(net: &Net, reward: &lang::RewardDef, marking: &Marking) -> Result<f64, String> {
+    let expr = match &reward.agg {
+        Agg::Prob(e) | Agg::Mean(e) => e,
+    };
+    let ctx = EvalCtx { net, marking };
+    expr.eval_num(&ctx)
+}

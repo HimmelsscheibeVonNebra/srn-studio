@@ -1,0 +1,11 @@
+[package]
+name = "srn-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "SPN/SRN 모델링·해석 엔진 (순수 Rust, clean-room 구현)"
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }

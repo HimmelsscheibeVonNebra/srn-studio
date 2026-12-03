@@ -1,0 +1,12 @@
+// 치명 고장(Fail→Dead, 흡수)과 수리 가능 고장(Crash→Down)이 경쟁하는 생존 모델.
+net survivor {
+    place Up tokens 1;
+    place Down tokens 0;
+    place Dead tokens 0;
+    timed Fail   { in Up; out Dead; mean 100; }
+    timed Crash  { in Up; out Down; rate 0.001; }
+    timed Repair { in Down; out Up; mean 10; }
+    reward alive = P{ #Up == 1 };
+}
+solve transient survivor.alive at [10, 100, 1000];
+solve mtta survivor;

@@ -1,0 +1,28 @@
+// 공유 수리인력 모델. Fail은 infinite-server(작동 대수만큼 독립 고장).
+// 인력1: 0.983607/1.803279, 인력2: 0.991736/1.818182
+param fail_mean = 100;
+param repair_mean = 10;
+
+net crew1 {
+    place Up tokens 2;
+    place Down tokens 0;
+    place Crew tokens 1;
+    timed Fail   { in Up; out Down; mean fail_mean; server infinite; }
+    timed Repair { in Down, Crew; out Up, Crew; mean repair_mean; }
+    reward any_up = P{ #Up > 0 };
+    reward mean_up = E{ #Up };
+}
+net crew2 {
+    place Up tokens 2;
+    place Down tokens 0;
+    place Crew tokens 2;
+    timed Fail   { in Up; out Down; mean fail_mean; server infinite; }
+    timed Repair { in Down, Crew; out Up, Crew; mean repair_mean; server infinite; }
+    reward any_up = P{ #Up > 0 };
+    reward mean_up = E{ #Up };
+}
+solve stationary crew1.any_up;
+solve stationary crew1.mean_up;
+solve stationary crew2.any_up;
+solve stationary crew2.mean_up;
+solve invariants crew1;

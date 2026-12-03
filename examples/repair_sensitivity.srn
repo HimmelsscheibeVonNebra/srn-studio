@@ -1,0 +1,20 @@
+// 평균 수리시간을 바꿔 장기 가용도 비교
+// 0.909091 vs 0.833333
+param fail_mean = 100;
+
+net repair10 {
+    place Up tokens 1;
+    place Down tokens 0;
+    timed Fail   { in Up; out Down; mean fail_mean; }
+    timed Repair { in Down; out Up; mean 10; }
+    reward avail = P{ #Up == 1 };
+}
+net repair20 {
+    place Up tokens 1;
+    place Down tokens 0;
+    timed Fail   { in Up; out Down; mean fail_mean; }
+    timed Repair { in Down; out Up; mean 20; }
+    reward avail = P{ #Up == 1 };
+}
+solve stationary repair10.avail;
+solve stationary repair20.avail;

@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SRN Studio — 브라우저 SPN/SRN 실습</title>
+<link rel="stylesheet" href="./src/style.css">
+</head>
+<body>
+<header>
+  <div class="brand">
+    <span class="dot"></span>
+    <h1>SRN Studio</h1>
+    <span class="sub">Rust+WASM 엔진 · 브라우저에서 바로 실행 · 설치 불필요</span>
+  </div>
+  <div id="engine-status" class="status busy">엔진 로드 중…</div>
+</header>
+
+<main>
+  <section class="pane left">
+    <div class="pane-head">
+      <label for="preset">예제</label>
+      <select id="preset"></select>
+      <button id="btn-load" class="ghost">불러오기</button>
+    </div>
+    <div class="pane-head">
+      <label for="editor">모델 (.srn DSL)</label>
+      <span class="hint">place / timed / immediate / reward / solve</span>
+    </div>
+    <textarea id="editor" spellcheck="false"></textarea>
+    <div class="run-row">
+      <button id="btn-run" class="primary">실행</button>
+      <span id="run-status" class="hint"></span>
+    </div>
+    <div class="pane-head"><label>해석 요약</label></div>
+    <pre id="summary" class="output">실행하면 net 요약과 결과 라인이 여기에 표시됩니다.</pre>
+  </section>
+
+  <section class="pane right">
+    <div class="pane-head">
+      <label>결과 그래프 — transient 시계열</label>
+      <button id="btn-asis" class="ghost" hidden>표로 보기</button>
+    </div>
+    <div class="chart-wrap">
+      <canvas id="chart" width="640" height="340"></canvas>
+      <div id="chart-empty" class="empty">transient 결과의 시점별 값이 여기에 그려집니다.</div>
+    </div>
+    <table id="result-table" class="results" hidden>
+      <thead><tr><th>계열</th><th>시간</th><th>값</th></tr></thead>
+      <tbody></tbody>
+    </table>
+
+    <div class="pane-head"><label>정상상태 · 누적 · 흡수 · 불변량</label></div>
+    <div id="scalars" class="scalars"></div>
+
+    <div class="pane-head">
+      <label>Token Game</label>
+      <span class="hint">초록 전이를 클릭해 발화 — marking과 토큰 합 추적</span>
+    </div>
+    <div id="tokengame" class="tokengame">
+      <svg id="pn-svg" aria-label="Petri net"></svg>
+      <div class="tg-side">
+        <div>현재 marking <b id="tg-marking">—</b></div>
+        <div>토큰 합 <b id="tg-sum">—</b></div>
+        <ol id="tg-log"></ol>
+        <button id="tg-reset" class="ghost">초기화</button>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  srn-studio — 자체 Rust 엔진(GTH 정상상태 · uniformization 과도해석 · vanishing 제거 · P-불변량).
+  <code>crates/</code>의 소스를 그대로 WASM으로 빌드해 사용한다. MIT 라이선스.
+</footer>
+
+<script type="module" src="./src/main.ts"></script>
+</body>
+</html>

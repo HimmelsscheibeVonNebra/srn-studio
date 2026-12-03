@@ -1,0 +1,262 @@
+//! 강사용 검산 기준값(golden) 테스트.
+//! 값은 18회 슬라이드 과정의 강사 검산표와 일치해야 한다(허용오차 1e-6).
+
+use srn_core::run_program;
+
+fn run(src: &str) -> srn_core::Output {
+    let out = run_program(src);
+    assert!(out.ok, "프로그램 실패: {:?}", out.error);
+    out
+}
+
+fn transient_value(out: &srn_core::Output, idx: usize, point: usize) -> f64 {
+    match &out.runs[idx] {
+        srn_core::program::RunOut::Transient { points, .. } => points[point].v,
+        other => panic!("runs[{idx}]가 transient가 아닙니다: {other:?}"),
+    }
+}
+
+fn stationary_value(out: &srn_core::Output, idx: usize) -> f64 {
+    match &out.runs[idx] {
+        srn_core::program::RunOut::Stationary { value, .. } => *value,
+        other => panic!("runs[{idx}]가 stationary가 아닙니다: {other:?}"),
+    }
+}
+
+fn integral_value(out: &srn_core::Output, idx: usize) -> f64 {
+    match &out.runs[idx] {
+        srn_core::program::RunOut::Integral { value, .. } => *value,
+        other => panic!("runs[{idx}]가 integral이 아닙니다: {other:?}"),
+    }
+}
+
+fn single_machine(repair_mean: f64, up_tokens: u32) -> String {
+    format!(
+        "net single {{
+    place Up tokens {up_tokens};
+    place Down tokens 0;
+    timed Fail {{ in Up; out Down; mean 100; }}
+    timed Repair {{ in Down; out Up; mean {repair_mean}; }}
+    reward avail = P{{ #Up == 1 }};
+    reward n_up = E{{ #Up }};
+}}
+solve stationary single.avail;
+solve stationary single.n_up;"
+    )
+}
+
+const DOWN_START: &str = "\
+net single {
+    place Up tokens 0;
+    place Down tokens 1;
+    timed Fail { in Up; out Down; mean 100; }
+    timed Repair { in Down; out Up; mean 10; }
+    reward avail = P{ #Up == 1 };
+}
+solve transient single.avail at [10, 20, 50, 200];
+solve integral single.avail from 0 to 10;";
+
+const TWO_MACHINE: &str = "\
+param fail_mean = 100;
+param repair_mean = 10;
+
+net two_machines {
+    place Up tokens 2;
+    place Down tokens 0;
+    place Repairman tokens 1;
+    timed Fail { in Up; out Down; mean fail_mean; server infinite; }
+    timed Repair { in Down, Repairman; out Up, Repairman; mean repair_mean; }
+    reward any_up = P{ #Up > 0 };
+    reward mean_up = E{ #Up };
+}
+solve stationary two_machines.any_up;
+solve stationary two_machines.mean_up;";
+
+const TWO_REPAIRMEN: &str = "\
+net two_machines {
+    place Up tokens 2;
+    place Down tokens 0;
+    place Repairman tokens 2;
+    timed Fail { in Up; out Down; mean 100; server infinite; }
+    timed Repair { in Down, Repairman; out Up, Repairman; mean 10; server infinite; }
+    reward any_up = P{ #Up > 0 };
+    reward mean_up = E{ #Up };
+}
+solve stationary two_machines.any_up;
+solve stationary two_machines.mean_up;";
+
+const ERLANG: &str = "\
+net exp_repair {
+    place Broken tokens 1;
+    place Done tokens 0;
+    timed Fix { in Broken; out Done; mean 10; }
+    reward done = P{ #Done == 1 };
+}
+net erlang_repair {
+    place Broken tokens 1;
+    place Phase tokens 0;
+    place Done tokens 0;
+    timed Step1 { in Broken; out Phase; mean 5; }
+    timed Step2 { in Phase; out Done; mean 5; }
+    reward done = P{ #Done == 1 };
+}
+solve transient exp_repair.done at [5, 10, 20];
+solve transient erlang_repair.done at [5, 10, 20];";
+
+const QUEUE: &str = "\
+net mm12 {
+    place Sys tokens 0;
+    timed Arrive { out Sys; rate 0.8; guard #Sys < 2; }
+    timed Serve { in Sys; mean 1; }
+    reward full = P{ #Sys == 2 };
+    reward mean_n = E{ #Sys };
+    reward throughput = E{ rate(Serve) };
+}
+solve stationary mm12.full;
+solve stationary mm12.mean_n;
+solve stationary mm12.throughput;";
+
+const ABSORB: &str = "\
+net absorb {
+    place Up tokens 1;
+    place Down tokens 0;
+    place Dead tokens 0;
+    timed Fail { in Up; out Dead; mean 100; }
+    timed Repair { in Down; out Up; mean 10; }
+    timed Crash { in Up; out Down; rate 0.001; }
+    reward alive = P{ #Up == 1 };
+}
+solve transient absorb.alive at [10, 100];
+solve mtta absorb;";
+
+#[test]
+fn stationary_single_machine() {
+    let out = run(&single_machine(10.0, 1));
+    assert!((stationary_value(&out, 0) - 10.0 / 11.0).abs() < 1e-6); // 0.909091
+    assert!((stationary_value(&out, 1) - 10.0 / 11.0).abs() < 1e-6); // E{#Up} 동일
+
+    let out = run(&single_machine(20.0, 1));
+    assert!((stationary_value(&out, 0) - 5.0 / 6.0).abs() < 1e-6); // 0.833333
+}
+
+#[test]
+fn transient_down_start() {
+    let out = run(DOWN_START);
+    assert!((transient_value(&out, 0, 0) - 0.606481).abs() < 1e-6);
+    // 적분: 첫 10시간 기대 가동시간 3.577447
+    assert!((integral_value(&out, 1) - 3.577447).abs() < 1e-6);
+    // 충분히 긴 시간(200h)에서 정상값 10/11로 수렴
+    assert!((transient_value(&out, 0, 3) - 10.0 / 11.0).abs() < 1e-8);
+}
+
+#[test]
+fn stationary_two_machines_one_repairman() {
+    let out = run(TWO_MACHINE);
+    assert!((stationary_value(&out, 0) - 0.983607).abs() < 1e-6);
+    assert!((stationary_value(&out, 1) - 1.803279).abs() < 1e-6);
+}
+
+#[test]
+fn stationary_two_machines_two_repairmen() {
+    let out = run(TWO_REPAIRMEN);
+    assert!((stationary_value(&out, 0) - 0.991736).abs() < 1e-6);
+    assert!((stationary_value(&out, 1) - 1.818182).abs() < 1e-6);
+}
+
+#[test]
+fn erlang_vs_exponential_completion() {
+    let out = run(ERLANG);
+    let exp = [0.393469, 0.632121, 0.864665];
+    let erl = [0.264241, 0.593994, 0.908422];
+    for k in 0..3 {
+        assert!((transient_value(&out, 0, k) - exp[k]).abs() < 1e-6);
+        assert!((transient_value(&out, 1, k) - erl[k]).abs() < 1e-6);
+    }
+}
+
+#[test]
+fn stationary_mm12_queue() {
+    let out = run(QUEUE);
+    assert!((stationary_value(&out, 0) - 0.262295).abs() < 1e-6);
+    assert!((stationary_value(&out, 1) - 0.852459).abs() < 1e-6);
+    assert!((stationary_value(&out, 2) - 0.590164).abs() < 1e-6);
+}
+
+#[test]
+fn absorbing_and_mtta() {
+    let out = run(ABSORB);
+    // 수렴: 살아남을 확률은 결국 0으로 감쇠
+    assert!(transient_value(&out, 0, 0) > transient_value(&out, 0, 1));
+    // mtta는 유한해야 하고 RunOut::Mtta로 나와야 한다
+    match &out.runs[1] {
+        srn_core::program::RunOut::Mtta { value, .. } => {
+            assert!(*value > 0.0 && value.is_finite());
+        }
+        other => panic!("runs[1]가 mtta가 아닙니다: {other:?}"),
+    }
+}
+
+#[test]
+fn immediate_branching_probability() {
+    // 즉시 전이 가중치 1:3 분기 — vanishing 제거가 확률을 정확히 반영해야 한다.
+    let src = "\
+net branch {
+    place Start tokens 1;
+    place A tokens 0;
+    place B tokens 0;
+    immediate GoA { in Start; out A; weight 1; }
+    immediate GoB { in Start; out B; weight 3; }
+    reward pa = P{ #A == 1 };
+    reward pb = P{ #B == 1 };
+}
+solve stationary branch.pa;
+solve stationary branch.pb;";
+    let out = run(src);
+    assert!((stationary_value(&out, 0) - 0.25).abs() < 1e-9);
+    assert!((stationary_value(&out, 1) - 0.75).abs() < 1e-9);
+}
+
+#[test]
+fn priority_overrides_weight() {
+    let src = "\
+net prio {
+    place Start tokens 1;
+    place A tokens 0;
+    place B tokens 0;
+    immediate GoA { in Start; out A; weight 9; priority 1; }
+    immediate GoB { in Start; out B; weight 1; priority 2; }
+    reward pa = P{ #A == 1 };
+    reward pb = P{ #B == 1 };
+}
+solve stationary prio.pa;
+solve stationary prio.pb;";
+    let out = run(src);
+    assert!((stationary_value(&out, 0) - 0.0).abs() < 1e-9);
+    assert!((stationary_value(&out, 1) - 1.0).abs() < 1e-9);
+}
+
+#[test]
+fn invariants_two_machines() {
+    let out = run(&format!("{TWO_MACHINE}\nsolve invariants two_machines;"));
+    match &out.runs[2] {
+        srn_core::program::RunOut::Invariants { invariants, .. } => {
+            // #Up + #Down = 2, #Repairman = 1 불변량이 있어야 한다.
+            assert!(invariants.iter().any(|inv| {
+                let up = coeff(inv, "Up");
+                let down = coeff(inv, "Down");
+                up == 1 && down == 1 && inv.initial_value == 2
+            }));
+            assert!(invariants.iter().any(|inv| {
+                coeff(inv, "Repairman") == 1 && inv.initial_value == 1
+            }));
+        }
+        other => panic!("invariants 결과가 아닙니다: {other:?}"),
+    }
+}
+
+fn coeff(
+    inv: &srn_core::structs::Invariant,
+    name: &str,
+) -> i64 {
+    inv.places.iter().find(|(n, _)| n == name).map(|(_, c)| *c).unwrap_or(0)
+}

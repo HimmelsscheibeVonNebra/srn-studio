@@ -1,0 +1,209 @@
+// SRN Studio 메인 — 편집·실행·차트·Token Game 연결.
+import { PRESETS } from "./presets";
+import { initEngine, runProgram, tgState, tgFire } from "./wasm";
+import type { NetOut } from "./wasm";
+import { drawChart, type Series } from "./chart";
+import { createTokenGame, describeState } from "./tokengame";
+
+const $ = (id: string) => document.getElementById(id) as HTMLElement;
+const editor = $("editor") as HTMLTextAreaElement;
+const statusBox = $("engine-status"), runStatus = $("run-status");
+const summary = $("summary");
+
+let currentSrc = "";
+
+/* ---------- 엔진 부팅 ---------- */
+initEngine().then(
+  (sec) => {
+    statusBox.textContent = `엔진 준비 완료 (${sec.toFixed(1)}s)`;
+    statusBox.className = "status ready";
+  },
+  (e) => {
+    statusBox.textContent = "엔진 로드 실패";
+    statusBox.className = "status error";
+    console.error(e);
+  },
+);
+
+/* ---------- 프리셋 ---------- */
+{
+  const sel = $("preset") as HTMLSelectElement;
+  for (const p of PRESETS) {
+    const o = document.createElement("option");
+    o.value = p.id;
+    o.textContent = p.name;
+    sel.appendChild(o);
+  }
+  editor.value = PRESETS[0].code;
+  $("btn-load").addEventListener("click", () => {
+    const p = PRESETS.find((x) => x.id === sel.value);
+    if (p) editor.value = p.code;
+  });
+}
+
+/* ---------- 실행 ---------- */
+$("btn-run").addEventListener("click", () => {
+  const t0 = performance.now();
+  currentSrc = editor.value.trim();
+  if (!currentSrc) { runStatus.textContent = "모델을 입력하세요."; return; }
+  const out = runProgram(currentSrc);
+  const dt = performance.now() - t0;
+  render(out, dt);
+});
+
+function render(out: ReturnType<typeof runProgram>, dtMs: number) {
+  if (!out.ok) {
+    statusBox.textContent = "구문/컴파일 오류";
+    statusBox.className = "status error";
+    runStatus.textContent = "실행 실패";
+    summary.textContent = out.error ?? "알 수 없는 오류";
+    return;
+  }
+  statusBox.textContent = "엔진 준비 완료";
+  statusBox.className = "status ready";
+
+  const lines: string[] = [];
+  for (const n of out.nets) {
+    lines.push(
+      `net ${n.name} — 장소 ${n.places.length} · 전이 ${n.transitions.length} · 도달 마킹 ${n.state_count}(tangible ${n.tangible_count})`,
+    );
+  }
+  const series: Series[] = [];
+  const scalars: string[] = [];
+  for (const r of out.runs) {
+    switch (r.kind) {
+      case "transient":
+        series.push({ name: `${r.net}.${r.reward}`, points: r.points });
+        for (const p of r.points) lines.push(`RESULT,${r.net},${r.reward},${fmt(p.t)},${fmt(p.v)}`);
+        break;
+      case "stationary":
+        scalars.push(card(`${r.net}.${r.reward} (정상상태)`, fmt(r.value)));
+        lines.push(`STATIONARY,${r.net},${r.reward},${fmt(r.value)}`);
+        break;
+      case "integral":
+        scalars.push(card(`∫ ${r.net}.${r.reward} [${fmt(r.from)}..${fmt(r.to)}]`, fmt(r.value)));
+        lines.push(`INTEGRAL,${r.net},${r.reward},${fmt(r.from)},${fmt(r.to)},${fmt(r.value)}`);
+        break;
+      case "mtta":
+        scalars.push(card(`${r.net} 평균 흡수시간`, fmt(r.value)));
+        lines.push(`MTTA,${r.net},${fmt(r.value)}`);
+        break;
+      case "invariants":
+        for (const inv of r.invariants) {
+          const terms = inv.places.map(([n, c]) => `${c}·${n}`).join(" + ");
+          scalars.push(invCard(`${terms} = ${inv.initial_value}`));
+          lines.push(`INVARIANT,${r.net},${terms} = ${inv.initial_value}`);
+        }
+        break;
+      case "error":
+        scalars.push(errCard(`${r.solve}: ${r.message}`));
+        lines.push(`ERROR,${r.solve},${r.message}`);
+        break;
+    }
+  }
+  summary.textContent = lines.join("\n") || "solve 문이 없습니다.";
+  runStatus.textContent = `완료 (${(dtMs < 1 ? dtMs.toFixed(2) : dtMs.toFixed(0))}ms)`;
+
+  drawChart($("chart") as HTMLCanvasElement, series);
+  $("chart-empty").style.display = series.length ? "none" : "flex";
+  fillTable(series);
+  const scalarsBox = $("scalars");
+  scalarsBox.innerHTML = scalars.join("") || `<div class="scalar-card"><span class="k">해당 없음 — 이 프로그램에는 정상상태·적분·MTTA·불변량 solve가 없습니다.</span></div>`;
+
+  // Token Game 갱신: 첫 번째 net
+  if (out.nets.length) setupTokenGame(out.nets[0]);
+}
+
+const fmt = (v: number) =>
+  Math.abs(v) >= 1e15 || Number.isInteger(v) ? String(v) : String(+v.toFixed(9));
+const card = (k: string, v: string) =>
+  `<div class="scalar-card"><span class="k">${k}</span><span class="v">${v}</span></div>`;
+const invCard = (text: string) => `<div class="scalar-card inv">${text}</div>`;
+const errCard = (text: string) => `<div class="scalar-card err">${text}</div>`;
+
+function fillTable(series: Series[]) {
+  const tb = ($("result-table") as HTMLTableElement).querySelector("tbody")!;
+  tb.innerHTML = "";
+  let n = 0;
+  for (const s of series)
+    for (const p of s.points) {
+      if (++n > 200) break;
+      const tr = document.createElement("tr");
+      const c = [s.name, String(p.t), String(p.v)];
+      for (const v of c) {
+        const td = document.createElement("td");
+        td.textContent = v;
+        tr.appendChild(td);
+      }
+      tb.appendChild(tr);
+    }
+  $("result-table").hidden = n === 0;
+  ($("chart") as HTMLCanvasElement).parentElement!.hidden = false;
+  const btn = $("btn-asis") as HTMLButtonElement;
+  btn.hidden = n === 0;
+  btn.textContent = "표로 보기";
+}
+
+$("btn-asis").addEventListener("click", () => {
+  const t = $("result-table") as HTMLTableElement;
+  const showTable = t.hidden;
+  t.hidden = !showTable;
+  ($("chart") as HTMLCanvasElement).parentElement!.hidden = showTable;
+  ($("btn-asis") as HTMLButtonElement).textContent = showTable ? "그래프로 보기" : "표로 보기";
+});
+
+/* ---------- Token Game ---------- */
+let tgNet: NetOut | null = null;
+let tgMarking: number[] = [];
+const tgLog: string[] = [];
+const tgView = createTokenGame(document.getElementById("pn-svg") as unknown as SVGSVGElement, onFire);
+
+function setupTokenGame(net: NetOut) {
+  tgNet = net;
+  tgMarking = net.places.map((p) => p.tokens);
+  tgLog.length = 0;
+  refreshTG();
+}
+
+function refreshTG() {
+  if (!tgNet || !currentSrc) return;
+  const st = tgState(currentSrc, tgMarking);
+  if ("error" in st) {
+    $("tg-marking").textContent = "—";
+    $("tg-sum").textContent = "—";
+    return;
+  }
+  const enabled = new Set(st.enabled.map((e) => e.transition));
+  const enabledGroup = new Set(st.enabled.filter((e) => e.in_max_priority).map((e) => e.transition));
+  tgView.render(tgNet, st.marking, enabled, enabledGroup);
+  const d = describeState(st);
+  $("tg-marking").textContent = `M = ${d.marking}`;
+  $("tg-sum").textContent = String(d.sum);
+  const ol = $("tg-log");
+  ol.innerHTML = "";
+  for (const item of tgLog.slice(0, 20)) {
+    const li = document.createElement("li");
+    li.textContent = item;
+    ol.appendChild(li);
+  }
+}
+
+function onFire(name: string) {
+  if (!currentSrc) return;
+  const beforeSum = tgMarking.reduce((a, b) => a + b, 0);
+  const st = tgFire(currentSrc, tgMarking, name);
+  if ("error" in st) {
+    tgLog.unshift(`✗ ${name}: ${st.error}`);
+  } else {
+    tgMarking = st.marking;
+    const after = describeState(st);
+    tgLog.unshift(
+      `${tgLog.length + 1}. ${name} 발화 → ${after.marking} 합=${after.sum}${beforeSum !== after.sum ? " (⚠ 합 변화!)" : ""}`,
+    );
+  }
+  refreshTG();
+}
+
+$("tg-reset").addEventListener("click", () => {
+  if (tgNet) setupTokenGame(tgNet);
+});
