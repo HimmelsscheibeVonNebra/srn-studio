@@ -87,3 +87,27 @@ table.results tr:nth-child(even) td { background: #f6f8fa; }
 footer { padding: 14px 22px; color: var(--muted); font-size: 12px; border-top: 1px solid var(--line); background: #fff; }
 footer code { background: var(--tint); padding: 1px 5px; border-radius: 4px; }
 @media (max-width: 980px) { main { grid-template-columns: 1fr; } }
+
+/* ---------- M3: 도달성 그래프 · 구조 행렬 뷰 ---------- */
+.views { display: flex; flex-direction: column; gap: 10px; }
+.views:empty { display: none; }
+.views svg.reach {
+  width: 100%; height: auto; display: block;
+  background: #fff; border: 1px solid var(--line); border-radius: 8px;
+}
+.matrix-row {
+  display: flex; gap: 16px; flex-wrap: wrap;
+  background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px;
+}
+table.mx { border-collapse: collapse; font-size: 11.5px; }
+table.mx caption {
+  caption-side: top; text-align: left; font-weight: 700;
+  color: var(--primary); font-size: 12px; padding-bottom: 4px;
+}
+table.mx th, table.mx td {
+  border: 1px solid var(--line); padding: 2px 9px; text-align: center;
+  font-family: Menlo, monospace;
+}
+table.mx thead th { background: var(--tint); color: var(--primary); }
+table.mx tbody th { background: #fafbfc; font-weight: 700; }
+table.mx td.zero { color: #b3bcc4; }

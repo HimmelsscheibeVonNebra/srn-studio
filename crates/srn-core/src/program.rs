@@ -41,11 +41,44 @@ pub enum RunOut {
         net: String,
         invariants: Vec<structs::Invariant>,
     },
+    /// 도달 가능 그래프 전체(vanishing 포함). 강의 4~6회차 시각화용.
+    Reachability {
+        net: String,
+        places: Vec<String>,
+        states: Vec<ReachState>,
+        edges: Vec<ReachEdge>,
+    },
+    /// 입출력·incidence 행렬.
+    Matrices {
+        net: String,
+        places: Vec<String>,
+        transitions: Vec<String>,
+        pre: Vec<Vec<i64>>,
+        post: Vec<Vec<i64>>,
+        incidence: Vec<Vec<i64>>,
+    },
     /// 개별 solve의 오류. 전체 프로그램을 죽이지 않고 결과에 섞어 돌려준다.
     Error {
         solve: String,
         message: String,
     },
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ReachState {
+    pub marking: Vec<u32>,
+    pub tangible: bool,
+    pub initial: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ReachEdge {
+    pub from: usize,
+    pub to: usize,
+    /// timed 간선은 전이율, immediate 간선은 확률(가중치 비율).
+    pub transition: String,
+    pub kind: &'static str,
+    pub value: f64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -199,6 +232,8 @@ fn solve_desc(spec: &SolveSpec, program: &lang::Program) -> String {
         }
         SolveSpec::Mtta { net } => format!("mtta {}", net_name(*net)),
         SolveSpec::Invariants { net } => format!("invariants {}", net_name(*net)),
+        SolveSpec::Reachability { net } => format!("reachability {}", net_name(*net)),
+        SolveSpec::Matrices { net } => format!("matrices {}", net_name(*net)),
     }
 }
 
@@ -262,6 +297,67 @@ fn eval_solve(
             runs.push(RunOut::Invariants {
                 net: net_name(*net),
                 invariants: structs::p_invariants(&cn.net),
+            });
+        }
+        SolveSpec::Reachability { net } => {
+            // 시각화용 상한. 해석 자체는 state_count에 그대로 반영된다.
+            const MAX_DISPLAY: usize = 600;
+            let cn = &program.nets[*net];
+            let rg = reach::reachability(&cn.net)
+                .map_err(|e| format!("도달성 분석 실패: {e}"))?;
+            if rg.markings.len() > MAX_DISPLAY {
+                return Err(format!(
+                    "도달 상태가 {}개라 그래프를 그리지 않습니다(상한 {})",
+                    rg.markings.len(),
+                    MAX_DISPLAY
+                ));
+            }
+            let vanishing: std::collections::HashSet<usize> =
+                rg.vanishing_orig.iter().copied().collect();
+            let states: Vec<ReachState> = rg
+                .markings
+                .iter()
+                .enumerate()
+                .map(|(i, m)| ReachState {
+                    marking: m.clone(),
+                    tangible: !vanishing.contains(&i),
+                    initial: i == rg.initial,
+                })
+                .collect();
+            let edges: Vec<ReachEdge> = rg
+                .edges
+                .iter()
+                .enumerate()
+                .flat_map(|(from, list)| {
+                    list.iter().map(move |&(to, kind, v, ti)| ReachEdge {
+                        from,
+                        to,
+                        transition: cn.net.transitions[ti].name.clone(),
+                        kind: match kind {
+                            reach::EdgeKind::Timed => "timed",
+                            reach::EdgeKind::Immediate => "immediate",
+                        },
+                        value: v,
+                    })
+                })
+                .collect();
+            runs.push(RunOut::Reachability {
+                net: net_name(*net),
+                places: cn.net.places.iter().map(|p| p.name.clone()).collect(),
+                states,
+                edges,
+            });
+        }
+        SolveSpec::Matrices { net } => {
+            let cn = &program.nets[*net];
+            let m = structs::matrices(&cn.net);
+            runs.push(RunOut::Matrices {
+                net: net_name(*net),
+                places: cn.net.places.iter().map(|p| p.name.clone()).collect(),
+                transitions: cn.net.transitions.iter().map(|t| t.name.clone()).collect(),
+                pre: m.pre,
+                post: m.post,
+                incidence: m.incidence,
             });
         }
     }

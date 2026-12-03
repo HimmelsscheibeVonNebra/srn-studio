@@ -53,9 +53,19 @@
     <div class="pane-head"><label>정상상태 · 누적 · 흡수 · 불변량</label></div>
     <div id="scalars" class="scalars"></div>
 
+    <div class="pane-head" id="reach-head"><label>도달성 그래프</label>
+      <span class="hint">solve reachability — 점선 노드 = vanishing · 실선 λ=전이율 · 점선 p=즉시 확률</span>
+    </div>
+    <div id="reach-view" class="views"></div>
+
+    <div class="pane-head" id="matrix-head"><label>구조 행렬</label>
+      <span class="hint">solve matrices — C = Post − Pre</span>
+    </div>
+    <div id="matrix-view" class="views"></div>
+
     <div class="pane-head">
       <label>Token Game</label>
-      <span class="hint">초록 전이를 클릭해 발화 — marking과 토큰 합 추적</span>
+      <span class="hint">초록 전이 클릭 = 발화 · 노드 드래그 = 배치 이동(자동 저장)</span>
     </div>
     <div id="tokengame" class="tokengame">
       <svg id="pn-svg" aria-label="Petri net"></svg>
@@ -64,6 +74,7 @@
         <div>토큰 합 <b id="tg-sum">—</b></div>
         <ol id="tg-log"></ol>
         <button id="tg-reset" class="ghost">초기화</button>
+        <button id="tg-layout-reset" class="ghost">배치 초기화</button>
       </div>
     </div>
   </section>

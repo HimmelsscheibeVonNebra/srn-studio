@@ -4,6 +4,7 @@ import { initEngine, runProgram, tgState, tgFire } from "./wasm";
 import type { NetOut } from "./wasm";
 import { drawChart, type Series } from "./chart";
 import { createTokenGame, describeState } from "./tokengame";
+import { renderReach, renderMatrices } from "./views";
 
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
 const editor = $("editor") as HTMLTextAreaElement;
@@ -70,6 +71,8 @@ function render(out: ReturnType<typeof runProgram>, dtMs: number) {
   }
   const series: Series[] = [];
   const scalars: string[] = [];
+  const reachRuns: Extract<ReturnType<typeof runProgram>["runs"][number], { kind: "reachability" }>[] = [];
+  const matrixRuns: Extract<ReturnType<typeof runProgram>["runs"][number], { kind: "matrices" }>[] = [];
   for (const r of out.runs) {
     switch (r.kind) {
       case "transient":
@@ -95,6 +98,16 @@ function render(out: ReturnType<typeof runProgram>, dtMs: number) {
           lines.push(`INVARIANT,${r.net},${terms} = ${inv.initial_value}`);
         }
         break;
+      case "reachability": {
+        reachRuns.push(r);
+        const nv = r.states.filter((s) => !s.tangible).length;
+        lines.push(`REACHABILITY,${r.net},${r.states.length}상태(vanishing ${nv}) · ${r.edges.length}간선`);
+        break;
+      }
+      case "matrices":
+        matrixRuns.push(r);
+        lines.push(`MATRICES,${r.net},${r.places.length}×${r.transitions.length}`);
+        break;
       case "error":
         scalars.push(errCard(`${r.solve}: ${r.message}`));
         lines.push(`ERROR,${r.solve},${r.message}`);
@@ -109,6 +122,16 @@ function render(out: ReturnType<typeof runProgram>, dtMs: number) {
   fillTable(series);
   const scalarsBox = $("scalars");
   scalarsBox.innerHTML = scalars.join("") || `<div class="scalar-card"><span class="k">해당 없음 — 이 프로그램에는 정상상태·적분·MTTA·불변량 solve가 없습니다.</span></div>`;
+
+  // 도달성 그래프 · 구조 행렬 패널
+  const reachView = $("reach-view");
+  reachView.innerHTML = "";
+  $("reach-head").hidden = reachRuns.length === 0;
+  for (const r of reachRuns) renderReach(reachView, r);
+  const matrixView = $("matrix-view");
+  matrixView.innerHTML = "";
+  $("matrix-head").hidden = matrixRuns.length === 0;
+  for (const r of matrixRuns) renderMatrices(matrixView, r);
 
   // Token Game 갱신: 첫 번째 net
   if (out.nets.length) setupTokenGame(out.nets[0]);
@@ -205,5 +228,10 @@ function onFire(name: string) {
 }
 
 $("tg-reset").addEventListener("click", () => {
+  if (tgNet) setupTokenGame(tgNet);
+});
+
+$("tg-layout-reset").addEventListener("click", () => {
+  tgView.resetLayout();
   if (tgNet) setupTokenGame(tgNet);
 });

@@ -22,3 +22,4 @@ solve stationary branch.pa;
 solve stationary branch.pb;
 solve stationary prio.pa;
 solve stationary prio.pb;
+solve reachability branch;

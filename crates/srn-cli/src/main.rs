@@ -84,6 +84,42 @@ fn emit_result_lines(out: &srn_core::Output) {
                     println!("INVARIANT,{net},{} = {}", terms.join(" + "), inv.initial_value);
                 }
             }
+            RunOut::Reachability { net, states, edges, .. } => {
+                let nv = states.iter().filter(|s| !s.tangible).count();
+                println!("REACH_STATES,{net},{},{},{}", states.len(), states.len() - nv, nv);
+                for (i, s) in states.iter().enumerate() {
+                    let m: Vec<String> = s.marking.iter().map(|v| v.to_string()).collect();
+                    println!(
+                        "REACH_STATE,{net},{},{},{},{}",
+                        i,
+                        m.join(";"),
+                        if s.tangible { "tangible" } else { "vanishing" },
+                        s.initial
+                    );
+                }
+                for e in edges {
+                    println!(
+                        "REACH,{net},{},{},{},{},{}",
+                        e.from,
+                        e.to,
+                        e.transition,
+                        e.kind,
+                        fmt(e.value)
+                    );
+                }
+            }
+            RunOut::Matrices { net, places, transitions, pre, post, incidence } => {
+                let row = |name: &str, m: &Vec<Vec<i64>>| {
+                    for (p, row) in places.iter().zip(m.iter()) {
+                        let vs: Vec<String> = row.iter().map(|v| v.to_string()).collect();
+                        println!("MATRIX,{net},{name},{p},{}", vs.join(" "));
+                    }
+                };
+                let _ = transitions;
+                row("pre", pre);
+                row("post", post);
+                row("incidence", incidence);
+            }
             RunOut::Error { solve, message } => {
                 eprintln!("ERROR,{solve},{message}");
             }

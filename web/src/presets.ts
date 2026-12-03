@@ -75,7 +75,7 @@ solve stationary repair20.avail;`,
   },
   {
     id: "two_machines",
-    name: "장비 두 대 · 수리인력 1 vs 2",
+    name: "장비 두 대 · 수리인력 1 vs 2 (+ 도달그래프·행렬)",
     note: "0.983607/1.803279 vs 0.991736/1.818182",
     code: `// 공유 수리인력 모델. Fail은 infinite-server(작동 대수만큼 독립 고장).
 param fail_mean = 100;
@@ -103,7 +103,9 @@ solve stationary crew1.any_up;
 solve stationary crew1.mean_up;
 solve stationary crew2.any_up;
 solve stationary crew2.mean_up;
-solve invariants crew1;`,
+solve invariants crew1;
+solve reachability crew1;
+solve matrices crew1;`,
   },
   {
     id: "erlang",
@@ -147,7 +149,7 @@ solve stationary mm12.throughput;`,
   },
   {
     id: "branch_priority",
-    name: "즉시 전이 · 가중치 분기와 우선순위",
+    name: "즉시 전이 · 가중치 분기와 우선순위 (+ 도달그래프)",
     note: "1/4·3/4 분기, 우선순위가 가중치를 무시",
     code: `// 같은 우선순위에서는 가중치 비율로 분기한다(1/4 : 3/4).
 net branch {
@@ -172,7 +174,8 @@ net prio {
 solve stationary branch.pa;
 solve stationary branch.pb;
 solve stationary prio.pa;
-solve stationary prio.pb;`,
+solve stationary prio.pb;
+solve reachability branch;`,
   },
   {
     id: "mtta",

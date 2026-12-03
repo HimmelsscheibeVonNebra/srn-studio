@@ -16,7 +16,8 @@
 //! solve    := 'solve' ('transient' dotted 'at' timelist
 //!                   | 'stationary' dotted
 //!                   | 'integral' dotted 'from' constexpr 'to' constexpr
-//!                   | 'mtta' IDENT | 'invariants' IDENT) ';'
+//!                   | 'mtta' IDENT | 'invariants' IDENT
+//!                   | 'reachability' IDENT | 'matrices' IDENT) ';'
 //! dotted   := IDENT '.' IDENT       timelist := constexpr | '[' constexpr (',' constexpr)* ']'
 //! ```
 //! constexpr은 이미 정의된 param과 숫자로만 이루어진 산술식이다.
@@ -296,6 +297,8 @@ pub enum ASolve {
     Integral { net: String, reward: String, from: f64, to: f64 },
     Mtta { net: String },
     Invariants { net: String },
+    Reachability { net: String },
+    Matrices { net: String },
 }
 
 #[derive(Debug, Default)]
@@ -806,8 +809,16 @@ impl Parser {
         } else if self.kw("invariants") {
             let (net, _) = self.ident("'invariants' 뒤 net 이름")?;
             ASolve::Invariants { net }
+        } else if self.kw("reachability") {
+            let (net, _) = self.ident("'reachability' 뒤 net 이름")?;
+            ASolve::Reachability { net }
+        } else if self.kw("matrices") {
+            let (net, _) = self.ident("'matrices' 뒤 net 이름")?;
+            ASolve::Matrices { net }
         } else {
-            return self.err("solve 종류는 transient / stationary / integral / mtta / invariants입니다");
+            return self.err(
+                "solve 종류는 transient / stationary / integral / mtta / invariants / reachability / matrices입니다",
+            );
         };
         self.expect(Tok::Semi, "';'")?;
         Ok(s)
@@ -845,6 +856,8 @@ pub enum SolveSpec {
     Integral { net: usize, reward: usize, from: f64, to: f64 },
     Mtta { net: usize },
     Invariants { net: usize },
+    Reachability { net: usize },
+    Matrices { net: usize },
 }
 
 pub struct Program {
@@ -984,6 +997,8 @@ pub fn compile(ast: Ast) -> Result<Program, SyntaxError> {
             }
             ASolve::Mtta { net } => SolveSpec::Mtta { net: net_idx(net, 0)? },
             ASolve::Invariants { net } => SolveSpec::Invariants { net: net_idx(net, 0)? },
+            ASolve::Reachability { net } => SolveSpec::Reachability { net: net_idx(net, 0)? },
+            ASolve::Matrices { net } => SolveSpec::Matrices { net: net_idx(net, 0)? },
         });
     }
     Ok(Program { nets, solves })

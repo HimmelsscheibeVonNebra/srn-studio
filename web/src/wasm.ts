@@ -7,6 +7,22 @@ export type RunOut =
   | { kind: "integral"; net: string; reward: string; from: number; to: number; value: number }
   | { kind: "mtta"; net: string; value: number }
   | { kind: "invariants"; net: string; invariants: { places: [string, number][]; initial_value: number }[] }
+  | {
+      kind: "reachability";
+      net: string;
+      places: string[];
+      states: { marking: number[]; tangible: boolean; initial: boolean }[];
+      edges: { from: number; to: number; transition: string; kind: string; value: number }[];
+    }
+  | {
+      kind: "matrices";
+      net: string;
+      places: string[];
+      transitions: string[];
+      pre: number[][];
+      post: number[][];
+      incidence: number[][];
+    }
   | { kind: "error"; solve: string; message: string };
 
 export interface PlaceInfo { name: string; tokens: number }

@@ -15,8 +15,12 @@
 - 과도 해석 — Jensen uniformization
 - 보상식 `P{ ... }` / `E{ ... }`(시점 확률·기댓값), 누적 기대 보상(시간 적분)
 - 흡수 마르코프 체인: 평균 흡수시간(MTTA), 극한 분포
+- **도달성 그래프** — 전체 상태와 간선을 vanishing(점선)·tangible으로 구분해 시각화,
+  간선에는 전이율 λ 또는 즉시 확률 p를 표기
+- **구조 행렬** — Pre/Post/Incidence(C = Post − Pre) 행렬 뷰
 - P-불변량(Martinez–Silva)
-- Token Game — 활성 전이를 클릭해 발화를 따라가며 마킹 변화를 관찰
+- Token Game — 활성 전이를 클릭해 발화를 따라가며 마킹 변화를 관찰,
+  노드를 드래그해 배치를 편집(위치는 브라우저에 자동 저장)
 
 수치 알고리즘은 공개 표준 문헌의 방법을 처음부터 구현한 것입니다(clean-room).
 모든 예제는 강의 검산표의 기준값과 1e-6 오차 이내로 일치하는지
@@ -63,6 +67,8 @@ solve stationary 이름.avail;                        // 정상상태 값
 solve integral  이름.avail from 0 to 10;           // 누적 기대 보상 ∫₀¹⁰
 solve mtta      이름;                              // 평균 흡수시간
 solve invariants 이름;                             // P-불변량
+solve reachability 이름;                           // 도달성 그래프(상태·간선)
+solve matrices 이름;                               // Pre/Post/Incidence 행렬
 ```
 
 표현식은 산술(`+ - * /`), 비교, 논리(`&& || !`), `min/max/abs`, 마킹 `#Place`,

@@ -26,3 +26,5 @@ solve stationary crew1.mean_up;
 solve stationary crew2.any_up;
 solve stationary crew2.mean_up;
 solve invariants crew1;
+solve reachability crew1;
+solve matrices crew1;

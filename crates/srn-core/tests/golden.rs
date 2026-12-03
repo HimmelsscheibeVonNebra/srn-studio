@@ -260,3 +260,59 @@ fn coeff(
 ) -> i64 {
     inv.places.iter().find(|(n, _)| n == name).map(|(_, c)| *c).unwrap_or(0)
 }
+
+#[test]
+fn reachability_branch_net() {
+    // immediate 분기 net: 초기 마킹은 vanishing, A/B는 tangible.
+    let src = "\
+net branch {
+    place Start tokens 1;
+    place A tokens 0;
+    place B tokens 0;
+    immediate GoA { in Start; out A; weight 1; }
+    immediate GoB { in Start; out B; weight 3; }
+    reward pa = P{ #A == 1 };
+}
+solve reachability branch;";
+    let out = run(src);
+    match &out.runs[0] {
+        srn_core::program::RunOut::Reachability { states, edges, .. } => {
+            assert_eq!(states.len(), 3);
+            assert!(states[0].initial);
+            assert!(!states[0].tangible, "Start는 vanishing이어야 한다");
+            assert!(states[1].tangible && states[2].tangible);
+            assert_eq!(edges.len(), 2);
+            let mut vals: Vec<(String, f64)> =
+                edges.iter().map(|e| (e.transition.clone(), e.value)).collect();
+            vals.sort_by(|a, b| a.0.cmp(&b.0));
+            assert_eq!(vals[0].0, "GoA");
+            assert!((vals[0].1 - 0.25).abs() < 1e-12, "GoA 확률 1/4: {:?}", vals);
+            assert!((vals[1].1 - 0.75).abs() < 1e-12, "GoB 확률 3/4: {:?}", vals);
+            assert!(edges.iter().all(|e| e.kind == "immediate" && e.from == 0));
+        }
+        other => panic!("reachability 결과가 아닙니다: {other:?}"),
+    }
+}
+
+#[test]
+fn matrices_two_machines() {
+    let out = run(&format!("{TWO_MACHINE}\nsolve matrices two_machines;"));
+    match &out.runs[2] {
+        srn_core::program::RunOut::Matrices { places, transitions, pre, post, incidence, .. } => {
+            assert_eq!(places.len(), 3);
+            assert_eq!(transitions, &vec!["Fail".to_string(), "Repair".to_string()]);
+            let row = |m: &Vec<Vec<i64>>, p: &str| -> Vec<i64> {
+                let i = places.iter().position(|n| n == p).unwrap();
+                m[i].clone()
+            };
+            assert_eq!(row(pre, "Up"), vec![1, 0], "Fail은 Up을 소비");
+            assert_eq!(row(pre, "Repairman"), vec![0, 1]);
+            assert_eq!(row(post, "Up"), vec![0, 1], "Repair는 Up을 생성");
+            // C = Post - Pre: Up행은 [-1, 1], Repairman행은 [0, 0]
+            assert_eq!(row(incidence, "Up"), vec![-1, 1]);
+            assert_eq!(row(incidence, "Down"), vec![1, -1]);
+            assert_eq!(row(incidence, "Repairman"), vec![0, 0]);
+        }
+        other => panic!("matrices 결과가 아닙니다: {other:?}"),
+    }
+}
