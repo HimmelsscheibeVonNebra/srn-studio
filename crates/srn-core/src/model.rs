@@ -35,6 +35,8 @@ pub struct Transition {
     pub kind: TKind,
     /// timed: 평균 지연(지수분포). rate = 1/mean.
     pub mean: f64,
+    /// DSL에서 rate로 지정되었는지(재직렬화 때 mean 대신 rate로 쓴다).
+    pub rate_given: bool,
     /// immediate: 분기 가중치.
     pub weight: f64,
     /// immediate: 우선순위(클수록 먼저).

@@ -3,8 +3,10 @@ import { PRESETS } from "./presets";
 import { initEngine, runProgram, tgState, tgFire } from "./wasm";
 import type { NetOut } from "./wasm";
 import { drawChart, type Series } from "./chart";
-import { createTokenGame, describeState } from "./tokengame";
+import { describeState } from "./tokengame";
 import { renderReach, renderMatrices } from "./views";
+import { createNetCanvas } from "./netcanvas";
+import { createGraphEditor } from "./editor";
 
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
 const editor = $("editor") as HTMLTextAreaElement;
@@ -43,14 +45,14 @@ initEngine().then(
 }
 
 /* ---------- 실행 ---------- */
-$("btn-run").addEventListener("click", () => {
+function doRun() {
   const t0 = performance.now();
   currentSrc = editor.value.trim();
   if (!currentSrc) { runStatus.textContent = "모델을 입력하세요."; return; }
   const out = runProgram(currentSrc);
-  const dt = performance.now() - t0;
-  render(out, dt);
-});
+  render(out, performance.now() - t0);
+}
+$("btn-run").addEventListener("click", doRun);
 
 function render(out: ReturnType<typeof runProgram>, dtMs: number) {
   if (!out.ok) {
@@ -133,7 +135,8 @@ function render(out: ReturnType<typeof runProgram>, dtMs: number) {
   $("matrix-head").hidden = matrixRuns.length === 0;
   for (const r of matrixRuns) renderMatrices(matrixView, r);
 
-  // Token Game 갱신: 첫 번째 net
+  // Token Game 갱신: 첫 번째 net. 편집 모드면 모델도 최신 텍스트로 다시 읽는다.
+  if (mode === "edit") graphEditor.setSource(currentSrc);
   if (out.nets.length) setupTokenGame(out.nets[0]);
 }
 
@@ -175,20 +178,59 @@ $("btn-asis").addEventListener("click", () => {
   ($("btn-asis") as HTMLButtonElement).textContent = showTable ? "그래프로 보기" : "표로 보기";
 });
 
-/* ---------- Token Game ---------- */
+/* ---------- Token Game · 그래픽 편집 ---------- */
 let tgNet: NetOut | null = null;
 let tgMarking: number[] = [];
 const tgLog: string[] = [];
-const tgView = createTokenGame(document.getElementById("pn-svg") as unknown as SVGSVGElement, onFire);
+let mode: "play" | "edit" = "play";
+
+const pnSvg = document.getElementById("pn-svg") as unknown as SVGSVGElement;
+const canvas = createNetCanvas(pnSvg, {
+  onFire: (name) => onFire(name),
+  onSelect: (sel) => { if (mode === "edit") graphEditor.select(sel); },
+  onCreateArc: (from, to) => (mode === "edit" ? graphEditor.createArc(from, to) : false),
+});
+const graphEditor = createGraphEditor({
+  redraw: (sel) => { if (tgNet) canvas.render(tgNet, { mode: "edit", selection: sel }); },
+  onDslChanged: (dsl) => { editor.value = dsl; doRun(); },
+  notify: (msg) => { runStatus.textContent = msg; },
+});
+
+function setMode(m: "play" | "edit") {
+  if (m === mode) return;
+  if (m === "edit") {
+    currentSrc = editor.value.trim();
+    if (!graphEditor.setSource(currentSrc)) {
+      statusBox.textContent = "그래픽 편집 불가 — DSL에 오류가 있습니다";
+      statusBox.className = "status error";
+      return;
+    }
+  }
+  mode = m;
+  $("mode-play").classList.toggle("on", m === "play");
+  $("mode-edit").classList.toggle("on", m === "edit");
+  $("tg-play").hidden = m === "edit";
+  $("tg-edit").hidden = m !== "edit";
+  if (!tgNet) doRun();
+  else refreshNetView();
+}
+$("mode-play").addEventListener("click", () => setMode("play"));
+$("mode-edit").addEventListener("click", () => setMode("edit"));
 
 function setupTokenGame(net: NetOut) {
   tgNet = net;
   tgMarking = net.places.map((p) => p.tokens);
   tgLog.length = 0;
-  refreshTG();
+  refreshNetView();
 }
 
-function refreshTG() {
+function refreshNetView() {
+  if (!tgNet) return;
+  if (mode === "edit") graphEditor.renderCurrent();
+  else refreshTGPlay();
+}
+
+function refreshTGPlay() {
   if (!tgNet || !currentSrc) return;
   const st = tgState(currentSrc, tgMarking);
   if ("error" in st) {
@@ -198,7 +240,7 @@ function refreshTG() {
   }
   const enabled = new Set(st.enabled.map((e) => e.transition));
   const enabledGroup = new Set(st.enabled.filter((e) => e.in_max_priority).map((e) => e.transition));
-  tgView.render(tgNet, st.marking, enabled, enabledGroup);
+  canvas.render(tgNet, { mode: "play", marking: st.marking, enabled, enabledGroup });
   const d = describeState(st);
   $("tg-marking").textContent = `M = ${d.marking}`;
   $("tg-sum").textContent = String(d.sum);
@@ -224,7 +266,7 @@ function onFire(name: string) {
       `${tgLog.length + 1}. ${name} 발화 → ${after.marking} 합=${after.sum}${beforeSum !== after.sum ? " (⚠ 합 변화!)" : ""}`,
     );
   }
-  refreshTG();
+  refreshTGPlay();
 }
 
 $("tg-reset").addEventListener("click", () => {
@@ -232,6 +274,6 @@ $("tg-reset").addEventListener("click", () => {
 });
 
 $("tg-layout-reset").addEventListener("click", () => {
-  tgView.resetLayout();
-  if (tgNet) setupTokenGame(tgNet);
+  canvas.resetLayout();
+  refreshNetView();
 });

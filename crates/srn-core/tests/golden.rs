@@ -316,3 +316,39 @@ fn matrices_two_machines() {
         other => panic!("matrices 결과가 아닙니다: {other:?}"),
     }
 }
+
+#[test]
+fn rewards_and_solves_echo() {
+    // 그래픽 편집기 재직렬화용 echo: 보상식·solve 문이 다시 파싱 가능한 형태로 나와야 한다.
+    let src = "\
+net mm12 {
+    place Sys tokens 0;
+    timed Arrive { out Sys; rate 0.8; guard #Sys < 2; }
+    timed Serve  { in Sys; mean 1; }
+    reward full       = P{ #Sys == 2 };
+    reward throughput = E{ rate(Serve) };
+}
+solve stationary mm12.full;
+solve transient mm12.throughput at [1, 2.5];";
+    let out = run(src);
+    let net = &out.nets[0];
+    assert_eq!(net.rewards.len(), 2);
+    assert_eq!(net.rewards[0].name, "full");
+    assert_eq!(net.rewards[0].agg, "P");
+    assert_eq!(net.rewards[0].text, "#Sys == 2");
+    assert_eq!(net.rewards[1].agg, "E");
+    assert_eq!(net.rewards[1].text, "rate(Serve)");
+    let arr = net.transitions.iter().find(|t| t.name == "Arrive").unwrap();
+    assert!(arr.rate_given, "rate로 지정한 전이는 rate_given=true");
+    assert_eq!(arr.guard_text, "#Sys < 2");
+    let srv = net.transitions.iter().find(|t| t.name == "Serve").unwrap();
+    assert!(!srv.rate_given, "mean으로 지정한 전이는 rate_given=false");
+    assert_eq!(out.solves.len(), 2);
+    assert_eq!(out.solves[0].kind, "stationary");
+    assert_eq!(out.solves[0].net, "mm12");
+    assert_eq!(out.solves[0].reward.as_deref(), Some("full"));
+    assert_eq!(out.solves[1].kind, "transient");
+    let times = out.solves[1].times.as_deref().unwrap();
+    assert_eq!(times.len(), 2);
+    assert!((times[1] - 2.5).abs() < 1e-12);
+}

@@ -94,6 +94,8 @@ pub struct TransitionInfo {
     /// timed: rate. immediate: 0.
     pub rate: f64,
     pub mean: f64,
+    /// DSL에서 rate로 지정되었는지(그래픽 편집기 재직렬화용).
+    pub rate_given: bool,
     pub weight: f64,
     pub priority: i64,
     pub server: &'static str,
@@ -110,11 +112,38 @@ pub struct PlaceInfo {
     pub tokens: u32,
 }
 
+/// 보상 정의 echo — 그래픽 편집기가 DSL을 재직렬화할 때 쓴다.
+#[derive(Debug, Clone, Serialize)]
+pub struct RewardInfo {
+    pub name: String,
+    /// "P" | "E"
+    pub agg: &'static str,
+    /// 사람이 읽는(다시 파싱 가능한) 식 텍스트.
+    pub text: String,
+}
+
+/// solve 문 echo — 원문 대신 재직렬화 가능한 형태.
+#[derive(Debug, Clone, Serialize)]
+pub struct SolveEcho {
+    pub kind: &'static str,
+    pub net: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reward: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub times: Option<Vec<f64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub to: Option<f64>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct NetOut {
     pub name: String,
     pub places: Vec<PlaceInfo>,
     pub transitions: Vec<TransitionInfo>,
+    /// 보상 정의 echo(재직렬화용).
+    pub rewards: Vec<RewardInfo>,
     /// UI 자동 배치 좌표(SVG viewBox 460×260 기준).
     pub layout: Layout,
     /// 도달 가능 마킹 수와 tangible 상태 수.
@@ -137,6 +166,8 @@ pub struct Output {
     pub ok: bool,
     pub nets: Vec<NetOut>,
     pub runs: Vec<RunOut>,
+    /// solve 문 echo(재직렬화용). 파싱 실패 시 비어 있다.
+    pub solves: Vec<SolveEcho>,
     pub error: Option<String>,
 }
 
@@ -157,6 +188,7 @@ fn run_program_inner(src: &str) -> Result<Output, Output> {
                 ok: false,
                 nets: vec![],
                 runs: vec![],
+                solves: vec![],
                 error: Some(e.to_string()),
             })
         }
@@ -168,10 +200,75 @@ fn run_program_inner(src: &str) -> Result<Output, Output> {
                 ok: false,
                 nets: vec![],
                 runs: vec![],
+                solves: vec![],
                 error: Some(e.to_string()),
             })
         }
     };
+
+    // solve 문 echo(그래픽 편집기 재직렬화용)
+    let solves: Vec<SolveEcho> = program
+        .solves
+        .iter()
+        .map(|spec| match spec {
+            SolveSpec::Transient { net, reward, times } => SolveEcho {
+                kind: "transient",
+                net: program.nets[*net].net.name.clone(),
+                reward: Some(program.nets[*net].rewards[*reward].name.clone()),
+                times: Some(times.clone()),
+                from: None,
+                to: None,
+            },
+            SolveSpec::Stationary { net, reward } => SolveEcho {
+                kind: "stationary",
+                net: program.nets[*net].net.name.clone(),
+                reward: Some(program.nets[*net].rewards[*reward].name.clone()),
+                times: None,
+                from: None,
+                to: None,
+            },
+            SolveSpec::Integral { net, reward, from, to } => SolveEcho {
+                kind: "integral",
+                net: program.nets[*net].net.name.clone(),
+                reward: Some(program.nets[*net].rewards[*reward].name.clone()),
+                times: None,
+                from: Some(*from),
+                to: Some(*to),
+            },
+            SolveSpec::Mtta { net } => SolveEcho {
+                kind: "mtta",
+                net: program.nets[*net].net.name.clone(),
+                reward: None,
+                times: None,
+                from: None,
+                to: None,
+            },
+            SolveSpec::Invariants { net } => SolveEcho {
+                kind: "invariants",
+                net: program.nets[*net].net.name.clone(),
+                reward: None,
+                times: None,
+                from: None,
+                to: None,
+            },
+            SolveSpec::Reachability { net } => SolveEcho {
+                kind: "reachability",
+                net: program.nets[*net].net.name.clone(),
+                reward: None,
+                times: None,
+                from: None,
+                to: None,
+            },
+            SolveSpec::Matrices { net } => SolveEcho {
+                kind: "matrices",
+                net: program.nets[*net].net.name.clone(),
+                reward: None,
+                times: None,
+                from: None,
+                to: None,
+            },
+        })
+        .collect();
 
     // net별 도달성 그래프를 지연 계산한다(여러 solve가 같은 net을 쓸 때 재사용).
     let mut ctmc_cache: Vec<Option<reach::Ctmc>> = program.nets.iter().map(|_| None).collect();
@@ -186,6 +283,7 @@ fn run_program_inner(src: &str) -> Result<Output, Output> {
                     ok: false,
                     nets: vec![],
                     runs: vec![],
+                    solves: vec![],
                     error: Some(format!("net {}: {e}", cn.net.name)),
                 })
             }
@@ -193,7 +291,7 @@ fn run_program_inner(src: &str) -> Result<Output, Output> {
         let tangible = rg.tangible_orig.len();
         let total = rg.markings.len();
         state_info[net_pos(&program, &cn.net.name)] = (total, tangible);
-        nets_out.push(net_info(&cn.net, total, tangible));
+        nets_out.push(net_info(&cn.net, &cn.rewards, total, tangible));
     }
 
     let mut runs = Vec::new();
@@ -211,7 +309,7 @@ fn run_program_inner(src: &str) -> Result<Output, Output> {
         no.tangible_count = tangible;
     }
 
-    Ok(Output { ok: true, nets: nets_out, runs, error: None })
+    Ok(Output { ok: true, nets: nets_out, runs, solves, error: None })
 }
 
 fn net_pos(program: &lang::Program, name: &str) -> usize {
@@ -378,7 +476,12 @@ fn ctmc_of<'a>(
     Ok(cache[net].as_ref().unwrap())
 }
 
-fn net_info(net: &Net, state_count: usize, tangible_count: usize) -> NetOut {
+fn net_info(
+    net: &Net,
+    rewards: &[lang::RewardDef],
+    state_count: usize,
+    tangible_count: usize,
+) -> NetOut {
     let transitions = net
         .transitions
         .iter()
@@ -390,6 +493,7 @@ fn net_info(net: &Net, state_count: usize, tangible_count: usize) -> NetOut {
             },
             rate: net.timed_rate(t),
             mean: t.mean,
+            rate_given: t.rate_given,
             weight: t.weight,
             priority: t.priority,
             server: match t.server {
@@ -412,6 +516,19 @@ fn net_info(net: &Net, state_count: usize, tangible_count: usize) -> NetOut {
             .map(|(i, p)| PlaceInfo { name: p.name.clone(), tokens: net.init[i] })
             .collect(),
         transitions,
+        rewards: rewards
+            .iter()
+            .map(|r| RewardInfo {
+                name: r.name.clone(),
+                agg: match r.agg {
+                    lang::Agg::Prob(_) => "P",
+                    lang::Agg::Mean(_) => "E",
+                },
+                text: match &r.agg {
+                    lang::Agg::Prob(e) | lang::Agg::Mean(e) => e.render(net),
+                },
+            })
+            .collect(),
         layout: auto_layout(net),
         state_count,
         tangible_count,

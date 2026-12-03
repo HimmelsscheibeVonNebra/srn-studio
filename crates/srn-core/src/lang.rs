@@ -941,6 +941,7 @@ pub fn compile(ast: Ast) -> Result<Program, SyntaxError> {
                 name: at.name.clone(),
                 kind: at.kind,
                 mean,
+                rate_given: at.rate.is_some(),
                 weight: at.weight,
                 priority: at.priority,
                 server: at.server,

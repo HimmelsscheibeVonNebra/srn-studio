@@ -26,18 +26,22 @@ export type RunOut =
   | { kind: "error"; solve: string; message: string };
 
 export interface PlaceInfo { name: string; tokens: number }
+export interface RewardInfo { name: string; agg: "P" | "E"; text: string }
 export interface TransitionInfo {
-  name: string; kind: "timed" | "immediate"; rate: number; mean: number;
+  name: string; kind: "timed" | "immediate"; rate: number; mean: number; rate_given: boolean;
   weight: number; priority: number; server: "single" | "infinite";
   ins: [string, number][]; outs: [string, number][]; inhs: [string, number][];
   has_guard: boolean; guard_text: string;
 }
 export interface NetOut {
-  name: string; places: PlaceInfo[]; transitions: TransitionInfo[];
+  name: string; places: PlaceInfo[]; transitions: TransitionInfo[]; rewards: RewardInfo[];
   layout: { places: [string, number, number][]; transitions: [string, number, number][]; width: number; height: number };
   state_count: number; tangible_count: number; has_immediate: boolean;
 }
-export interface Output { ok: boolean; nets: NetOut[]; runs: RunOut[]; error: string | null }
+export interface SolveEcho {
+  kind: string; net: string; reward?: string; times?: number[]; from?: number; to?: number;
+}
+export interface Output { ok: boolean; nets: NetOut[]; runs: RunOut[]; solves: SolveEcho[]; error: string | null }
 
 export interface EnabledT { transition: string; kind: string; in_max_priority: boolean }
 export interface TokenGameState { marking: number[]; place_names: string[]; enabled: EnabledT[]; vanishing: boolean }

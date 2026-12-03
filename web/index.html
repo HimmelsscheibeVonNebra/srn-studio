@@ -64,17 +64,32 @@
     <div id="matrix-view" class="views"></div>
 
     <div class="pane-head">
-      <label>Token Game</label>
-      <span class="hint">초록 전이 클릭 = 발화 · 노드 드래그 = 배치 이동(자동 저장)</span>
+      <label>Token Game · 그래픽 편집</label>
+      <div class="seg" role="tablist">
+        <button id="mode-play" class="seg-btn on" type="button">Token Game</button>
+        <button id="mode-edit" class="seg-btn" type="button">그래픽 편집</button>
+      </div>
     </div>
     <div id="tokengame" class="tokengame">
       <svg id="pn-svg" aria-label="Petri net"></svg>
       <div class="tg-side">
-        <div>현재 marking <b id="tg-marking">—</b></div>
-        <div>토큰 합 <b id="tg-sum">—</b></div>
-        <ol id="tg-log"></ol>
-        <button id="tg-reset" class="ghost">초기화</button>
-        <button id="tg-layout-reset" class="ghost">배치 초기화</button>
+        <div id="tg-play">
+          <div>현재 marking <b id="tg-marking">—</b></div>
+          <div>토큰 합 <b id="tg-sum">—</b></div>
+          <ol id="tg-log"></ol>
+          <button id="tg-reset" class="ghost">초기화</button>
+          <button id="tg-layout-reset" class="ghost">배치 초기화</button>
+          <div class="hint">초록 전이 클릭 = 발화 · 노드 드래그 = 배치 이동</div>
+        </div>
+        <div id="tg-edit" hidden>
+          <div class="tg-tools">
+            <button id="ed-add-place" class="ghost" type="button">＋ 장소</button>
+            <button id="ed-add-timed" class="ghost" type="button">＋ timed</button>
+            <button id="ed-add-imm" class="ghost" type="button">＋ immediate</button>
+          </div>
+          <div id="ed-props"></div>
+          <div class="hint">클릭 = 속성 · ◇ 핸들 끌어다 놓기 = 아치 연결 · 노드 드래그 = 이동</div>
+        </div>
       </div>
     </div>
   </section>

@@ -111,3 +111,22 @@ table.mx th, table.mx td {
 table.mx thead th { background: var(--tint); color: var(--primary); }
 table.mx tbody th { background: #fafbfc; font-weight: 700; }
 table.mx td.zero { color: #b3bcc4; }
+
+/* ---------- M3-2: 모드 전환 · 속성 패널 ---------- */
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.seg-btn {
+  font: inherit; font-size: 12.5px; border: none; background: #fff; color: var(--muted);
+  padding: 4px 12px; cursor: pointer;
+}
+.seg-btn + .seg-btn { border-left: 1px solid var(--line); }
+.seg-btn.on { background: var(--primary); color: #fff; font-weight: 700; }
+.tg-tools { display: flex; gap: 6px; flex-wrap: wrap; }
+#tg-edit { display: flex; flex-direction: column; gap: 8px; }
+.prop-row { display: flex; align-items: center; gap: 8px; }
+.prop-row label { min-width: 92px; font-size: 12.5px; color: var(--muted); }
+.prop-row input, .prop-row select {
+  flex: 1; min-width: 0; font: 12.5px Menlo, monospace;
+  border: 1px solid var(--line); border-radius: 5px; padding: 3px 7px;
+}
+.prop-title { font-size: 13px; font-weight: 700; color: var(--primary); }
+button.danger { color: #a33; border-color: #e5c1bc; }
