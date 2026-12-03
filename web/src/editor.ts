@@ -181,7 +181,7 @@ export function createGraphEditor(host: EditorHost): GraphEditor {
       if (!a) { sel = null; renderPanel(); return; }
       const t = findTrans(a.trans);
       if (!t) { sel = null; renderPanel(); return; }
-      const list = a.role === "in" ? t.ins : a.role === "out" ? t.outs : t.inhs;
+      const list = a.role === "in" ? t.ins : a.role === "out" ? t.outs : a.role === "inh" ? t.inhs : t.reads;
       const arc = list.find((x) => x.place === a.place);
       if (!arc) { sel = null; renderPanel(); return; }
 
@@ -191,14 +191,16 @@ export function createGraphEditor(host: EditorHost): GraphEditor {
         ? `${a.trans} → ${a.place} (출력)`
         : a.role === "in"
           ? `${a.place} → ${a.trans} (입력)`
-          : `${a.place} ⇢ ${a.trans} (inhibitor)`;
+          : a.role === "inh"
+            ? `${a.place} ⇢ ${a.trans} (inhibitor)`
+            : `${a.place} ⇒ ${a.trans} (read)`;
       props.append(head);
       props.append(panelRow("다중성", numInput(arc.mult, (v) => {
         arc.mult = Math.max(1, Math.round(v));
         commit();
       })));
       const roleSel = document.createElement("select");
-      for (const [v, label] of [["in", "입력 (장소→전이)"], ["out", "출력 (전이→장소)"], ["inh", "inhibitor"]] as const) {
+      for (const [v, label] of [["in", "입력 (장소→전이)"], ["out", "출력 (전이→장소)"], ["inh", "inhibitor"], ["read", "read (테스트)"]] as const) {
         const o = document.createElement("option");
         o.value = v; o.textContent = label;
         roleSel.append(o);
@@ -281,11 +283,11 @@ export function createGraphEditor(host: EditorHost): GraphEditor {
   function setArcRole(trans: string, place: string, from: ArcRole, to: ArcRole) {
     const t = findTrans(trans);
     if (!t) return;
-    const src = from === "in" ? t.ins : from === "out" ? t.outs : t.inhs;
+    const src = from === "in" ? t.ins : from === "out" ? t.outs : from === "inh" ? t.inhs : t.reads;
     const arc = src.find((x) => x.place === place);
     if (!arc) return;
     src.splice(src.indexOf(arc), 1);
-    const dst = to === "in" ? t.ins : to === "out" ? t.outs : t.inhs;
+    const dst = to === "in" ? t.ins : to === "out" ? t.outs : to === "inh" ? t.inhs : t.reads;
     const exist = dst.find((x) => x.place === place);
     if (exist) exist.mult += arc.mult;
     else dst.push(arc);
@@ -318,7 +320,9 @@ export function createGraphEditor(host: EditorHost): GraphEditor {
       } else if (s?.type === "arc") {
         const a = parseArcId(s.id);
         const t = a && findTrans(a.trans);
-        const list = a ? (a.role === "in" ? t?.ins : a.role === "out" ? t?.outs : t?.inhs) : undefined;
+        const list = a
+          ? (a.role === "in" ? t?.ins : a.role === "out" ? t?.outs : a.role === "inh" ? t?.inhs : t?.reads)
+          : undefined;
         if (!list || !list.some((x) => x.place === a!.place)) sel = null;
       }
       host.redraw(sel);
@@ -360,7 +364,7 @@ export function createGraphEditor(host: EditorHost): GraphEditor {
     const name = freshName(n, "T");
     n.trans.push({
       name, kind: "timed", mean: 10, rateGiven: false, weight: 1, priority: 1,
-      server: "single", ins: [], outs: [], inhs: [], guard: "",
+      server: "single", ins: [], outs: [], inhs: [], reads: [], guard: "",
     });
     sel = { type: "node", node: { kind: "transition", name } };
     commit();
@@ -371,7 +375,7 @@ export function createGraphEditor(host: EditorHost): GraphEditor {
     const name = freshName(n, "I");
     n.trans.push({
       name, kind: "immediate", mean: 1, rateGiven: false, weight: 1, priority: 1,
-      server: "single", ins: [], outs: [], inhs: [], guard: "",
+      server: "single", ins: [], outs: [], inhs: [], reads: [], guard: "",
     });
     sel = { type: "node", node: { kind: "transition", name } };
     commit();

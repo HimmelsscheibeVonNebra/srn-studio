@@ -25,6 +25,12 @@ pub fn matrices(net: &Net) -> Matrices {
         for &(p, m) in &t.outs {
             post[p][ti] += m as i64;
         }
+        // read arc는 소비하지 않으므로 pre와 post에 동시에 더해
+        // incidence(C = Post − Pre)에 기여하지 않는다.
+        for &(p, m) in &t.reads {
+            pre[p][ti] += m as i64;
+            post[p][ti] += m as i64;
+        }
     }
     let incidence = (0..np)
         .map(|p| (0..nt).map(|t| post[p][t] - pre[p][t]).collect())

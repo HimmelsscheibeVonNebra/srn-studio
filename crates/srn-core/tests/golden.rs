@@ -352,3 +352,106 @@ solve transient mm12.throughput at [1, 2.5];";
     assert_eq!(times.len(), 2);
     assert!((times[1] - 2.5).abs() < 1e-12);
 }
+
+#[test]
+fn read_arc_crew_model() {
+    // read arc로 수리인력을 모델링: in+out 쌍과 동일한 해석 결과가 나와야 한다.
+    let src = "\
+param fail_mean = 100;
+param repair_mean = 10;
+
+net crew_read {
+    place Up tokens 2;
+    place Down tokens 0;
+    place Crew tokens 1;
+    timed Fail   { in Up; out Down; mean fail_mean; server infinite; }
+    timed Repair { in Down; out Up; read Crew; mean repair_mean; }
+    reward any_up = P{ #Up > 0 };
+    reward mean_up = E{ #Up };
+}
+solve stationary crew_read.any_up;
+solve stationary crew_read.mean_up;
+solve invariants crew_read;
+solve matrices crew_read;";
+    let out = run(src);
+    assert!((stationary_value(&out, 0) - 0.983606557).abs() < 1e-6, "read arc any_up");
+    assert!((stationary_value(&out, 1) - 1.803278689).abs() < 1e-6, "read arc mean_up");
+    match &out.runs[2] {
+        srn_core::program::RunOut::Invariants { invariants, .. } => {
+            assert!(invariants.iter().any(|inv| coeff(inv, "Crew") == 1 && inv.initial_value == 1));
+            assert!(invariants.iter().any(|inv| {
+                coeff(inv, "Up") == 1 && coeff(inv, "Down") == 1 && inv.initial_value == 2
+            }));
+        }
+        other => panic!("invariants 아님: {other:?}"),
+    }
+    match &out.runs[3] {
+        // read arc는 incidence에 기여하지 않는다: Crew행 = 0
+        srn_core::program::RunOut::Matrices { places, incidence, .. } => {
+            let crew = places.iter().position(|p| p == "Crew").unwrap();
+            assert!(incidence[crew].iter().all(|&v| v == 0), "read arc incidence 기여 없음");
+            let up = places.iter().position(|p| p == "Up").unwrap();
+            assert_eq!(incidence[up], vec![-1, 1]);
+        }
+        other => panic!("matrices 아님: {other:?}"),
+    }
+}
+
+#[test]
+fn sweep_repair_mean() {
+    // 가용도 = 100/(100+mean): 5→0.952381, 10→0.909091, 30→0.769231
+    let src = "\
+param repair_mean = 10;
+net single {
+    place Up tokens 1;
+    place Down tokens 0;
+    timed Fail   { in Up; out Down; mean 100; }
+    timed Repair { in Down; out Up; mean repair_mean; }
+    reward avail = P{ #Up == 1 };
+}
+solve sweep stationary single.avail over repair_mean from 5 to 30 step 5;";
+    let out = run(src);
+    match &out.runs[0] {
+        srn_core::program::RunOut::Sweep { points, param, .. } => {
+            assert_eq!(param, "repair_mean");
+            assert_eq!(points.len(), 6, "5..30 step5 = 6점");
+            assert!((points[0].x - 5.0).abs() < 1e-12);
+            assert!((points[0].v - 100.0 / 105.0).abs() < 1e-9, "{:?}", points[0]);
+            assert!((points[1].v - 100.0 / 110.0).abs() < 1e-9);
+            assert!((points[5].x - 30.0).abs() < 1e-9);
+            assert!((points[5].v - 100.0 / 130.0).abs() < 1e-9, "{:?}", points[5]);
+        }
+        other => panic!("sweep 아님: {other:?}"),
+    }
+}
+
+#[test]
+fn sweep_mtta_and_unused_param_error() {
+    // Crash가 없는 단순 생존모델은 MTTA가 고정 — 대신 흡수율을 param으로 sweep.
+    let src = "\
+param fail_mean = 100;
+net life {
+    place Alive tokens 1;
+    place Dead tokens 0;
+    timed Die { in Alive; out Dead; mean fail_mean; }
+}
+solve sweep mtta life over fail_mean at [50, 100, 200];";
+    let out = run(src);
+    match &out.runs[0] {
+        srn_core::program::RunOut::Sweep { points, kind, .. } => {
+            assert_eq!(*kind, "mtta");
+            assert!((points[0].v - 50.0).abs() < 1e-9);
+            assert!((points[1].v - 100.0).abs() < 1e-9);
+            assert!((points[2].v - 200.0).abs() < 1e-9);
+        }
+        other => panic!("sweep 아님: {other:?}"),
+    }
+    // 모델에 영향을 주지 않는 param은 오류로 알려준다.
+    let bad = src.replace("over fail_mean", "over unused_p");
+    let out2 = run_program(&bad);
+    assert!(out2.ok);
+    assert!(matches!(
+        &out2.runs[0],
+        srn_core::program::RunOut::Error { .. }
+    ));
+}

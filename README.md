@@ -56,6 +56,7 @@ net 이름 {
         in Up;                         // 입력 아치(다중성: in 2*Up)
         out Down;                      // 출력 아치
         inh Busy;                      // inhibitor: Busy에 토큰이 있으면 비활성
+        read Crew;                     // read 아치: 토큰을 소비하지 않는 활성 조건(테스트)
         mean 100;                      // 평균 발화 시간 (rate = 1/mean 와 병용)
         server infinite;               // single(기본) | infinite(활성 차수 비례)
         guard #Up > 0;                 // 발화 조건
@@ -73,6 +74,8 @@ solve mtta      이름;                              // 평균 흡수시간
 solve invariants 이름;                             // P-불변량
 solve reachability 이름;                           // 도달성 그래프(상태·간선)
 solve matrices 이름;                               // Pre/Post/Incidence 행렬
+solve sweep stationary 이름.avail over PARAM from 5 to 30 step 5;  // 민감도
+solve sweep mtta 이름 over PARAM at [50, 100, 200];
 ```
 
 표현식은 산술(`+ - * /`), 비교, 논리(`&& || !`), `min/max/abs`, 마킹 `#Place`,

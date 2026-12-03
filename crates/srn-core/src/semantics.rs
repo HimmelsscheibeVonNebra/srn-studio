@@ -4,10 +4,15 @@ use crate::model::{Marking, Net, ServerSem, TKind};
 
 /// 전이 t가 마킹 m에서 활성인가.
 /// 입력 arc는 토큰이 충분해야 하고, inhibitor arc는 지정 다중성 미만이어야 하며,
-/// guard가 있으면 참이어야 한다.
+/// read arc는 토큰이 충분해야 하며(소비하지 않음), guard가 있으면 참이어야 한다.
 pub fn enabled(net: &Net, t: usize, m: &Marking) -> bool {
     let tr = &net.transitions[t];
     for &(p, mult) in &tr.ins {
+        if m[p] < mult {
+            return false;
+        }
+    }
+    for &(p, mult) in &tr.reads {
         if m[p] < mult {
             return false;
         }

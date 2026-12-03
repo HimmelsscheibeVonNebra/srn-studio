@@ -83,12 +83,14 @@ export function createNetCanvas(svg: SVGSVGElement, hooks: CanvasHooks): NetCanv
     if (hitG) hitG.innerHTML = "";
     const draw = (
       from: { x: number; y: number }, to: { x: number; y: number },
-      inhibitor: boolean, mult: number, id: string, hit: boolean,
+      role: "in" | "out" | "inh" | "read", mult: number, id: string, hit: boolean,
     ) => {
+      const inhibitor = role === "inh";
+      const read = role === "read";
       const dx = to.x - from.x, dy = to.y - from.y;
       const d = Math.hypot(dx, dy) || 1;
-      const r1 = inhibitor ? 34 : 26;
-      const r2 = inhibitor ? 34 : 32;
+      const r1 = inhibitor || read ? 34 : 26;
+      const r2 = inhibitor || read ? 34 : 32;
       const x1 = from.x + (dx / d) * r1, y1 = from.y + (dy / d) * r1;
       const x2 = to.x - (dx / d) * r2, y2 = to.y - (dy / d) * r2;
       const selArc = selection?.type === "arc" && selection.id === id;
@@ -96,13 +98,22 @@ export function createNetCanvas(svg: SVGSVGElement, hooks: CanvasHooks): NetCanv
         x1, y1, x2, y2,
         stroke: selArc ? SELECT : PRIMARY,
         "stroke-width": selArc ? 3 : 1.6,
-        ...(inhibitor ? {} : { "marker-end": "url(#tg-arrow)" }),
+        ...(inhibitor || read ? {} : { "marker-end": "url(#tg-arrow)" }),
       }, arcsG);
       if (inhibitor) {
+        // inhibitor: 도착 지점에 빈 원
         const cx = to.x - (dx / d) * 24, cy = to.y - (dy / d) * 24;
         el("circle", {
           cx, cy, r: 5, fill: "#fff",
           stroke: selArc ? SELECT : PRIMARY, "stroke-width": 1.6,
+        }, arcsG);
+      }
+      if (read) {
+        // read arc: 전이 쪽 끝에 채운 원(테스트 arc 표기)
+        const cx = to.x - (dx / d) * 24, cy = to.y - (dy / d) * 24;
+        el("circle", {
+          cx, cy, r: 5,
+          fill: selArc ? SELECT : PRIMARY,
         }, arcsG);
       }
       if (mult > 1) {
@@ -127,13 +138,16 @@ export function createNetCanvas(svg: SVGSVGElement, hooks: CanvasHooks): NetCanv
     for (const t of net.transitions) {
       const tp = posOf("t", t.name);
       for (const [pname, mult] of t.ins) {
-        draw(posOf("p", pname), tp, false, mult, arcId({ role: "in", place: pname, trans: t.name }), !!hitG);
+        draw(posOf("p", pname), tp, "in", mult, arcId({ role: "in", place: pname, trans: t.name }), !!hitG);
       }
       for (const [pname, mult] of t.outs) {
-        draw(tp, posOf("p", pname), false, mult, arcId({ role: "out", place: pname, trans: t.name }), !!hitG);
+        draw(tp, posOf("p", pname), "out", mult, arcId({ role: "out", place: pname, trans: t.name }), !!hitG);
       }
       for (const [pname, mult] of t.inhs) {
-        draw(posOf("p", pname), tp, true, mult, arcId({ role: "inh", place: pname, trans: t.name }), !!hitG);
+        draw(posOf("p", pname), tp, "inh", mult, arcId({ role: "inh", place: pname, trans: t.name }), !!hitG);
+      }
+      for (const [pname, mult] of t.reads) {
+        draw(posOf("p", pname), tp, "read", mult, arcId({ role: "read", place: pname, trans: t.name }), !!hitG);
       }
     }
   }

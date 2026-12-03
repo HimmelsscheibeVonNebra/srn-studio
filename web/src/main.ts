@@ -110,6 +110,16 @@ function render(out: ReturnType<typeof runProgram>, dtMs: number) {
         matrixRuns.push(r);
         lines.push(`MATRICES,${r.net},${r.places.length}×${r.transitions.length}`);
         break;
+      case "sweep": {
+        const label = r.reward ? `${r.net}.${r.reward}` : `${r.net} MTTA`;
+        series.push({
+          name: `${label} vs ${r.param}`,
+          points: r.points.map((p) => ({ t: p.x, v: p.v })),
+          xLabel: r.param,
+        });
+        for (const p of r.points) lines.push(`SWEEP,${r.net},${r.param},${fmt(p.x)},${fmt(p.v)}`);
+        break;
+      }
       case "error":
         scalars.push(errCard(`${r.solve}: ${r.message}`));
         lines.push(`ERROR,${r.solve},${r.message}`);

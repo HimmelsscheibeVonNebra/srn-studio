@@ -120,6 +120,11 @@ fn emit_result_lines(out: &srn_core::Output) {
                 row("post", post);
                 row("incidence", incidence);
             }
+            RunOut::Sweep { net, param, points, .. } => {
+                for p in points {
+                    println!("SWEEP,{net},{},{},{}", param, fmt(p.x), fmt(p.v));
+                }
+            }
             RunOut::Error { solve, message } => {
                 eprintln!("ERROR,{solve},{message}");
             }

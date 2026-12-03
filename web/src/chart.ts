@@ -1,6 +1,11 @@
-// 캔버스 시계열 차트 — net.reward 계열별 선 그리기.
+// 캔버스 시계열 차트 — net.reward 계열별 선 그리기. x는 시간 또는 sweep param.
 
-export interface Series { name: string; points: { t: number; v: number }[] }
+export interface Series {
+  name: string;
+  points: { t: number; v: number }[];
+  /** x축 라벨(시간이 아닌 sweep param 등). */
+  xLabel?: string;
+}
 
 const COLORS = ["#0f4c5c", "#1f9d55", "#b46a0a", "#7c4dbe", "#c23a5c"];
 
@@ -47,7 +52,7 @@ export function drawChart(canvas: HTMLCanvasElement, series: Series[]): void {
   ctx.save();
   ctx.translate(12, (H - pad.b + pad.t) / 2); ctx.rotate(-Math.PI / 2);
   ctx.fillText("값", 0, 0); ctx.restore();
-  ctx.fillText("시간 t", (pad.l + W - pad.r) / 2, H - 6);
+  ctx.fillText(series.find((s) => s.xLabel)?.xLabel ?? "시간 t", (pad.l + W - pad.r) / 2, H - 6);
 
   series.forEach((s, ci) => {
     const color = COLORS[ci % COLORS.length];

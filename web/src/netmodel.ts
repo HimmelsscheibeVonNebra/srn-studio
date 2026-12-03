@@ -19,17 +19,18 @@ export interface EditTrans {
   ins: EditArc[];
   outs: EditArc[];
   inhs: EditArc[];
+  reads: EditArc[];
   guard: string;
 }
 export interface EditReward { name: string; agg: "P" | "E"; text: string }
 export interface EditNet { name: string; places: EditPlace[]; trans: EditTrans[]; rewards: EditReward[] }
 export interface EditSolve {
-  kind: string; net: string; reward?: string; times?: number[]; from?: number; to?: number;
+  kind: string; net: string; reward?: string; times?: number[]; from?: number; to?: number; param?: string;
 }
 export interface EditProgram { nets: EditNet[]; solves: EditSolve[] }
 
-/** 아치 id: "in|P|T" | "out|T|P" | "inh|P|T" — 역할과 양 끝이 결정한다. */
-export type ArcRole = "in" | "out" | "inh";
+/** 아치 id: "in|P|T" | "out|T|P" | "inh|P|T" | "read|P|T" — 역할과 양 끝이 결정한다. */
+export type ArcRole = "in" | "out" | "inh" | "read";
 export interface ArcEnds { role: ArcRole; place: string; trans: string }
 
 export function arcId(a: ArcEnds): string {
@@ -38,7 +39,7 @@ export function arcId(a: ArcEnds): string {
 
 export function parseArcId(id: string): ArcEnds | null {
   const [role, x, y] = id.split("|");
-  if (role !== "in" && role !== "out" && role !== "inh") return null;
+  if (role !== "in" && role !== "out" && role !== "inh" && role !== "read") return null;
   if (role === "out") return { role, trans: x, place: y };
   return { role, place: x, trans: y };
 }
@@ -70,12 +71,13 @@ export function fromOutput(out: Output): EditProgram {
         ins: t.ins.map(([p, m]) => ({ place: p, mult: m })),
         outs: t.outs.map(([p, m]) => ({ place: p, mult: m })),
         inhs: t.inhs.map(([p, m]) => ({ place: p, mult: m })),
+        reads: t.reads.map(([p, m]) => ({ place: p, mult: m })),
         guard: t.guard_text,
       })),
       rewards: n.rewards.map((r) => ({ name: r.name, agg: r.agg, text: r.text })),
     })),
     solves: out.solves.map((s) => ({
-      kind: s.kind, net: s.net, reward: s.reward, times: s.times, from: s.from, to: s.to,
+      kind: s.kind, net: s.net, reward: s.reward, times: s.times, from: s.from, to: s.to, param: s.param,
     })),
   };
 }
@@ -105,6 +107,7 @@ export function toDsl(p: EditProgram): string {
       arcLine("in", t.ins);
       arcLine("out", t.outs);
       arcLine("inh", t.inhs);
+      arcLine("read", t.reads);
       if (t.kind === "timed") {
         lines.push(t.rateGiven ? `        rate ${num(1 / t.mean)};` : `        mean ${num(t.mean)};`);
         if (t.server === "infinite") lines.push("        server infinite;");
@@ -128,6 +131,11 @@ export function toDsl(p: EditProgram): string {
       chunks.push(`solve stationary ${s.net}.${s.reward};`);
     } else if (s.kind === "integral") {
       chunks.push(`solve integral ${s.net}.${s.reward} from ${num(s.from ?? 0)} to ${num(s.to ?? 0)};`);
+    } else if (s.kind === "sweep") {
+      // at 목록 형태로 정규화. reward 유무로 stationary/mtta를 구분한다.
+      chunks.push(s.reward
+        ? `solve sweep stationary ${s.net}.${s.reward} over ${s.param} at [${(s.times ?? []).map(num).join(", ")}];`
+        : `solve sweep mtta ${s.net} over ${s.param} at [${(s.times ?? []).map(num).join(", ")}];`);
     } else {
       chunks.push(`solve ${s.kind} ${s.net};`);
     }

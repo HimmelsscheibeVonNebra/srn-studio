@@ -57,6 +57,16 @@ pub enum RunOut {
         post: Vec<Vec<i64>>,
         incidence: Vec<Vec<i64>>,
     },
+    /// param 민감도: 각 지점에서 프로그램을 param 덮어쓰기로 다시 계산한다.
+    Sweep {
+        net: String,
+        reward: Option<String>,
+        param: String,
+        /// 무엇을 sweep했는지: "stationary" | "mtta" (serde 내부 태그 kind와 충돌해 rename).
+        #[serde(rename = "solve_kind")]
+        kind: &'static str,
+        points: Vec<SweepPoint>,
+    },
     /// 개별 solve의 오류. 전체 프로그램을 죽이지 않고 결과에 섞어 돌려준다.
     Error {
         solve: String,
@@ -82,6 +92,13 @@ pub struct ReachEdge {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct SweepPoint {
+    /// param 값.
+    pub x: f64,
+    pub v: f64,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct Point {
     pub t: f64,
     pub v: f64,
@@ -102,6 +119,7 @@ pub struct TransitionInfo {
     pub ins: Vec<(String, u32)>,
     pub outs: Vec<(String, u32)>,
     pub inhs: Vec<(String, u32)>,
+    pub reads: Vec<(String, u32)>,
     pub has_guard: bool,
     pub guard_text: String,
 }
@@ -135,6 +153,8 @@ pub struct SolveEcho {
     pub from: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub to: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub param: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -218,6 +238,7 @@ fn run_program_inner(src: &str) -> Result<Output, Output> {
                 times: Some(times.clone()),
                 from: None,
                 to: None,
+                param: None,
             },
             SolveSpec::Stationary { net, reward } => SolveEcho {
                 kind: "stationary",
@@ -226,6 +247,7 @@ fn run_program_inner(src: &str) -> Result<Output, Output> {
                 times: None,
                 from: None,
                 to: None,
+                param: None,
             },
             SolveSpec::Integral { net, reward, from, to } => SolveEcho {
                 kind: "integral",
@@ -234,6 +256,7 @@ fn run_program_inner(src: &str) -> Result<Output, Output> {
                 times: None,
                 from: Some(*from),
                 to: Some(*to),
+                param: None,
             },
             SolveSpec::Mtta { net } => SolveEcho {
                 kind: "mtta",
@@ -242,6 +265,7 @@ fn run_program_inner(src: &str) -> Result<Output, Output> {
                 times: None,
                 from: None,
                 to: None,
+                param: None,
             },
             SolveSpec::Invariants { net } => SolveEcho {
                 kind: "invariants",
@@ -250,6 +274,7 @@ fn run_program_inner(src: &str) -> Result<Output, Output> {
                 times: None,
                 from: None,
                 to: None,
+                param: None,
             },
             SolveSpec::Reachability { net } => SolveEcho {
                 kind: "reachability",
@@ -258,6 +283,7 @@ fn run_program_inner(src: &str) -> Result<Output, Output> {
                 times: None,
                 from: None,
                 to: None,
+                param: None,
             },
             SolveSpec::Matrices { net } => SolveEcho {
                 kind: "matrices",
@@ -266,6 +292,16 @@ fn run_program_inner(src: &str) -> Result<Output, Output> {
                 times: None,
                 from: None,
                 to: None,
+                param: None,
+            },
+            SolveSpec::Sweep { net, reward, param, values, .. } => SolveEcho {
+                kind: "sweep",
+                net: program.nets[*net].net.name.clone(),
+                reward: reward.map(|r| program.nets[*net].rewards[r].name.clone()),
+                times: Some(values.clone()),
+                from: None,
+                to: None,
+                param: Some(param.clone()),
             },
         })
         .collect();
@@ -297,7 +333,7 @@ fn run_program_inner(src: &str) -> Result<Output, Output> {
     let mut runs = Vec::new();
     for spec in &program.solves {
         let describe = solve_desc(spec, &program);
-        if let Err(msg) = eval_solve(spec, &program, &mut ctmc_cache, &mut runs) {
+        if let Err(msg) = eval_solve(spec, &program, src, &mut ctmc_cache, &mut runs) {
             runs.push(RunOut::Error { solve: describe, message: msg });
         }
     }
@@ -332,12 +368,20 @@ fn solve_desc(spec: &SolveSpec, program: &lang::Program) -> String {
         SolveSpec::Invariants { net } => format!("invariants {}", net_name(*net)),
         SolveSpec::Reachability { net } => format!("reachability {}", net_name(*net)),
         SolveSpec::Matrices { net } => format!("matrices {}", net_name(*net)),
+        SolveSpec::Sweep { kind, net, reward, param, .. } => {
+            let target = match reward {
+                Some(r) => format!("{}.{}", net_name(*net), program.nets[*net].rewards[*r].name),
+                None => net_name(*net),
+            };
+            format!("sweep {kind} {target} over {param}")
+        }
     }
 }
 
 fn eval_solve(
     spec: &SolveSpec,
     program: &lang::Program,
+    src: &str,
     ctmc_cache: &mut Vec<Option<reach::Ctmc>>,
     runs: &mut Vec<RunOut>,
 ) -> Result<(), String> {
@@ -458,6 +502,42 @@ fn eval_solve(
                 incidence: m.incidence,
             });
         }
+        SolveSpec::Sweep { kind, net, reward, param, values } => {
+            let mut points = Vec::with_capacity(values.len());
+            for &v in values {
+                // param을 덮어쓴 채 전체 프로그램을 다시 파싱·컴파일해 계산한다.
+                let ast = lang::parse_with_overrides(src, &[(param.as_str(), v)])
+                    .map_err(|e| format!("param {param}={v}에서 재파싱 실패: {e}"))?;
+                let prog = lang::compile(ast).map_err(|e| e.to_string())?;
+                let cn = &prog.nets[*net];
+                let rg = reach::reachability(&cn.net)
+                    .map_err(|e| format!("param {param}={v} 도달성 분석 실패: {e}"))?;
+                let ctmc = reach::eliminate_vanishing(&rg)?;
+                let value = match *kind {
+                    "stationary" => {
+                        let rdef = &cn.rewards[reward.expect("sweep stationary에는 reward가 있다")];
+                        let rvec = analysis::reward_vector(&cn.net, rdef, &ctmc.markings)?;
+                        analysis::stationary_reward(&ctmc, &rvec)?
+                    }
+                    _ => analysis::mtta(&ctmc)?,
+                };
+                points.push(SweepPoint { x: v, v: value });
+            }
+            // 서로 다른 param 값인데 결과가 전부 같으면 param이 쓰이지 않은 것이다.
+            let distinct_x = values.iter().enumerate().any(|(i, &x)| i > 0 && (x - values[0]).abs() > 1e-12);
+            if distinct_x && points.iter().all(|p| (p.v - points[0].v).abs() < 1e-12) {
+                return Err(format!(
+                    "param {param}을(를) 바꿔도 결과가 변하지 않습니다. param 선언과 사용 위치를 확인하세요"
+                ));
+            }
+            runs.push(RunOut::Sweep {
+                net: net_name(*net),
+                reward: reward.map(|r| program.nets[*net].rewards[r].name.clone()),
+                param: param.clone(),
+                kind,
+                points,
+            });
+        }
     }
     Ok(())
 }
@@ -503,6 +583,7 @@ fn net_info(
             ins: t.ins.iter().map(|&(p, m)| (net.places[p].name.clone(), m)).collect(),
             outs: t.outs.iter().map(|&(p, m)| (net.places[p].name.clone(), m)).collect(),
             inhs: t.inhs.iter().map(|&(p, m)| (net.places[p].name.clone(), m)).collect(),
+            reads: t.reads.iter().map(|&(p, m)| (net.places[p].name.clone(), m)).collect(),
             has_guard: t.guard.is_some(),
             guard_text: t.guard.as_ref().map(|g| g.render(net)).unwrap_or_default(),
         })

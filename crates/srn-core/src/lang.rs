@@ -7,6 +7,7 @@
 //! placedef := 'place' IDENT ('tokens' constexpr)? ';'
 //! transdef := ('timed' | 'immediate') IDENT '{' transitem* '}'
 //! transitem := 'in' arclist ';' | 'out' arclist ';' | 'inh' arclist ';'
+//!            | 'read' arclist ';'
 //!            | 'mean' constexpr ';' | 'rate' constexpr ';'
 //!            | 'weight' constexpr ';' | 'priority' constexpr ';'
 //!            | 'server' ('single'|'infinite') ';' | 'guard' expr ';'
@@ -17,7 +18,10 @@
 //!                   | 'stationary' dotted
 //!                   | 'integral' dotted 'from' constexpr 'to' constexpr
 //!                   | 'mtta' IDENT | 'invariants' IDENT
-//!                   | 'reachability' IDENT | 'matrices' IDENT) ';'
+//!                   | 'reachability' IDENT | 'matrices' IDENT
+//!                   | 'sweep' ('stationary' dotted | 'mtta' IDENT)
+//!                     'over' IDENT ('at' timelist
+//!                                  | 'from' constexpr 'to' constexpr 'step' constexpr)) ';'
 //! dotted   := IDENT '.' IDENT       timelist := constexpr | '[' constexpr (',' constexpr)* ']'
 //! ```
 //! constexpr은 이미 정의된 param과 숫자로만 이루어진 산술식이다.
@@ -271,6 +275,7 @@ pub struct ATrans {
     pub ins: Vec<(String, u32)>,
     pub outs: Vec<(String, u32)>,
     pub inhs: Vec<(String, u32)>,
+    pub reads: Vec<(String, u32)>,
     pub guard: Option<AExpr>,
     pub line: u32,
 }
@@ -299,6 +304,14 @@ pub enum ASolve {
     Invariants { net: String },
     Reachability { net: String },
     Matrices { net: String },
+    Sweep {
+        /// "stationary" | "mtta"
+        kind: String,
+        net: String,
+        reward: Option<String>,
+        param: String,
+        values: Vec<f64>,
+    },
 }
 
 #[derive(Debug, Default)]
@@ -313,6 +326,8 @@ struct Parser {
     toks: Vec<(Tok, u32, u32)>,
     pos: usize,
     params: HashMap<String, f64>,
+    /// sweep 실행용 param 덮어쓰기(소스의 param 정의보다 우선한다).
+    overrides: HashMap<String, f64>,
 }
 
 impl Parser {
@@ -385,8 +400,9 @@ impl Parser {
         Ok(match e {
             AExpr::Num(v) => *v,
             AExpr::Ident(n) => *self
-                .params
+                .overrides
                 .get(n)
+                .or_else(|| self.params.get(n))
                 .ok_or_else(|| SyntaxError { msg: format!("정의되지 않은 param: {n}"), line: 0, col: 0 })?,
             AExpr::Neg(a) => -num(a)?,
             AExpr::Add(a, b) => num(a)? + num(b)?,
@@ -636,6 +652,7 @@ impl Parser {
             ins: Vec::new(),
             outs: Vec::new(),
             inhs: Vec::new(),
+            reads: Vec::new(),
             guard: None,
             line,
         };
@@ -654,6 +671,10 @@ impl Parser {
             } else if self.kw("inh") {
                 let list = self.parse_arclist()?;
                 Self::append_unique(&mut t.inhs, list, "inhibitor arc")?;
+                self.expect(Tok::Semi, "';'")?;
+            } else if self.kw("read") {
+                let list = self.parse_arclist()?;
+                Self::append_unique(&mut t.reads, list, "read arc")?;
                 self.expect(Tok::Semi, "';'")?;
             } else if self.kw("mean") {
                 t.mean = Some(self.parse_const()?);
@@ -688,7 +709,7 @@ impl Parser {
                 t.guard = Some(self.parse_expr()?);
                 self.expect(Tok::Semi, "';'")?;
             } else {
-                return self.err("전이 속성이 올 수 없는 토큰입니다 (in/out/inh/mean/rate/weight/priority/server/guard)");
+                return self.err("전이 속성이 올 수 없는 토큰입니다 (in/out/inh/read/mean/rate/weight/priority/server/guard)");
             }
         }
         match t.kind {
@@ -732,8 +753,18 @@ impl Parser {
 }
 
 pub fn parse(src: &str) -> Result<Ast, SyntaxError> {
+    parse_with_overrides(src, &[])
+}
+
+/// 지정한 param을 강제 값으로 덮어쓴 채 파싱한다(sweep 각 지점 계산용).
+pub fn parse_with_overrides(src: &str, overrides: &[(&str, f64)]) -> Result<Ast, SyntaxError> {
     let toks = lex(src)?;
-    let mut p = Parser { toks, pos: 0, params: HashMap::new() };
+    let mut p = Parser {
+        toks,
+        pos: 0,
+        params: HashMap::new(),
+        overrides: overrides.iter().map(|&(k, v)| (k.to_string(), v)).collect(),
+    };
     let mut ast = Ast::default();
     loop {
         if p.pos >= p.toks.len() {
@@ -815,9 +846,64 @@ impl Parser {
         } else if self.kw("matrices") {
             let (net, _) = self.ident("'matrices' 뒤 net 이름")?;
             ASolve::Matrices { net }
+        } else if self.kw("sweep") {
+            let kind_s;
+            let net;
+            let mut reward = None;
+            if self.kw("stationary") {
+                kind_s = "stationary".to_string();
+                let (n, r) = self.parse_dotted()?;
+                net = n;
+                reward = Some(r);
+            } else if self.kw("mtta") {
+                kind_s = "mtta".to_string();
+                let (n, _) = self.ident("'sweep mtta' 뒤 net 이름")?;
+                net = n;
+            } else {
+                return self.err("sweep는 stationary 또는 mtta 대상만 가능합니다");
+            }
+            self.expect_kw("over")?;
+            let (param, _) = self.ident("'over' 뒤 param 이름")?;
+            let mut values = Vec::new();
+            if self.kw("at") {
+                if self.eat(&Tok::LBracket) {
+                    loop {
+                        values.push(self.parse_const()?);
+                        if !self.eat(&Tok::Comma) {
+                            break;
+                        }
+                    }
+                    self.expect(Tok::RBracket, "']'")?;
+                } else {
+                    values.push(self.parse_const()?);
+                }
+            } else if self.kw("from") {
+                let a = self.parse_const()?;
+                self.expect_kw("to")?;
+                let b = self.parse_const()?;
+                self.expect_kw("step")?;
+                let s = self.parse_const()?;
+                if s <= 0.0 || b <= a {
+                    return self.err("sweep from/to/step은 step > 0, to > from이어야 합니다");
+                }
+                let mut x = a;
+                while x <= b + s * 1e-9 {
+                    values.push(x);
+                    x += s;
+                }
+            } else {
+                return self.err("sweep 값은 'at [..]' 목록 또는 'from .. to .. step ..'으로 지정합니다");
+            }
+            if values.is_empty() {
+                return self.err("sweep 값 목록이 비어 있습니다");
+            }
+            if values.len() > 400 {
+                return self.err("sweep 지점이 너무 많습니다(상한 400)");
+            }
+            ASolve::Sweep { kind: kind_s, net, reward, param, values }
         } else {
             return self.err(
-                "solve 종류는 transient / stationary / integral / mtta / invariants / reachability / matrices입니다",
+                "solve 종류는 transient / stationary / integral / mtta / invariants / reachability / matrices / sweep입니다",
             );
         };
         self.expect(Tok::Semi, "';'")?;
@@ -858,6 +944,13 @@ pub enum SolveSpec {
     Invariants { net: usize },
     Reachability { net: usize },
     Matrices { net: usize },
+    Sweep {
+        kind: &'static str, // "stationary" | "mtta"
+        net: usize,
+        reward: Option<usize>,
+        param: String,
+        values: Vec<f64>,
+    },
 }
 
 pub struct Program {
@@ -924,6 +1017,7 @@ pub fn compile(ast: Ast) -> Result<Program, SyntaxError> {
             let ins = resolve_arcs(&at.ins, &mut net)?;
             let outs = resolve_arcs(&at.outs, &mut net)?;
             let inhs = resolve_arcs(&at.inhs, &mut net)?;
+            let reads = resolve_arcs(&at.reads, &mut net)?;
             let guard = at
                 .guard
                 .as_ref()
@@ -948,6 +1042,7 @@ pub fn compile(ast: Ast) -> Result<Program, SyntaxError> {
                 ins,
                 outs,
                 inhs,
+                reads,
                 guard,
             });
         }
@@ -1000,6 +1095,19 @@ pub fn compile(ast: Ast) -> Result<Program, SyntaxError> {
             ASolve::Invariants { net } => SolveSpec::Invariants { net: net_idx(net, 0)? },
             ASolve::Reachability { net } => SolveSpec::Reachability { net: net_idx(net, 0)? },
             ASolve::Matrices { net } => SolveSpec::Matrices { net: net_idx(net, 0)? },
+            ASolve::Sweep { kind, net, reward, param, values } => {
+                let ni = net_idx(net, 0)?;
+                let static_kind: &'static str = match kind.as_str() {
+                    "stationary" => "stationary",
+                    "mtta" => "mtta",
+                    _ => return Err(SyntaxError { msg: "sweep 종류 오류".into(), line: 0, col: 0 }),
+                };
+                let ri = match reward {
+                    Some(r) => Some(reward_idx(ni, r)?),
+                    None => None,
+                };
+                SolveSpec::Sweep { kind: static_kind, net: ni, reward: ri, param: param.clone(), values: values.clone() }
+            }
         });
     }
     Ok(Program { nets, solves })

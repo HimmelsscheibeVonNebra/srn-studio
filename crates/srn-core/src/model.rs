@@ -45,6 +45,8 @@ pub struct Transition {
     pub ins: Vec<ArcRef>,
     pub outs: Vec<ArcRef>,
     pub inhs: Vec<ArcRef>,
+    /// read arc: 활성 조건만 검사하고 토큰을 옮기지 않는다(테스트 arc).
+    pub reads: Vec<ArcRef>,
     pub guard: Option<crate::expr::Expr>,
 }
 

@@ -108,6 +108,32 @@ solve reachability crew1;
 solve matrices crew1;`,
   },
   {
+    id: "sweep_repair",
+    name: "민감도 분석 · 수리시간 sweep (장비 1대 vs 2대)",
+    note: "가용도 = 100/(100+mean), 2대 모델은 인력 경합으로 더 낮음",
+    code: `// param을 연속으로 바꿔 정상상태 지표의 민감도를 본다(sweep).
+// 수리인력 모델은 read arc로 표현했다(토큰을 소비하지 않는 테스트 arc).
+param repair_mean = 10;
+
+net single {
+    place Up tokens 1;
+    place Down tokens 0;
+    timed Fail   { in Up;    out Down; mean 100; }
+    timed Repair { in Down;  out Up;   mean repair_mean; }
+    reward avail = P{ #Up == 1 };
+}
+net crew1 {
+    place Up tokens 2;
+    place Down tokens 0;
+    place Crew tokens 1;
+    timed Fail   { in Up; out Down; mean 100; server infinite; }
+    timed Repair { in Down; out Up; read Crew; mean repair_mean; }
+    reward any_up = P{ #Up > 0 };
+}
+solve sweep stationary single.avail over repair_mean from 5 to 30 step 5;
+solve sweep stationary crew1.any_up over repair_mean from 5 to 30 step 5;`,
+  },
+  {
     id: "erlang",
     name: "지수 수리 vs Erlang(2단계) 수리",
     note: "같은 평균 10h, 시점별 완료확률 비교",

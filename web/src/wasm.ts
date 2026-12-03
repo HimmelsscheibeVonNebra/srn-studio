@@ -23,6 +23,14 @@ export type RunOut =
       post: number[][];
       incidence: number[][];
     }
+  | {
+      kind: "sweep";
+      net: string;
+      reward: string | null;
+      param: string;
+      solve_kind: "stationary" | "mtta";
+      points: { x: number; v: number }[];
+    }
   | { kind: "error"; solve: string; message: string };
 
 export interface PlaceInfo { name: string; tokens: number }
@@ -30,7 +38,7 @@ export interface RewardInfo { name: string; agg: "P" | "E"; text: string }
 export interface TransitionInfo {
   name: string; kind: "timed" | "immediate"; rate: number; mean: number; rate_given: boolean;
   weight: number; priority: number; server: "single" | "infinite";
-  ins: [string, number][]; outs: [string, number][]; inhs: [string, number][];
+  ins: [string, number][]; outs: [string, number][]; inhs: [string, number][]; reads: [string, number][];
   has_guard: boolean; guard_text: string;
 }
 export interface NetOut {
@@ -39,7 +47,7 @@ export interface NetOut {
   state_count: number; tangible_count: number; has_immediate: boolean;
 }
 export interface SolveEcho {
-  kind: string; net: string; reward?: string; times?: number[]; from?: number; to?: number;
+  kind: string; net: string; reward?: string; times?: number[]; from?: number; to?: number; param?: string;
 }
 export interface Output { ok: boolean; nets: NetOut[]; runs: RunOut[]; solves: SolveEcho[]; error: string | null }
 
