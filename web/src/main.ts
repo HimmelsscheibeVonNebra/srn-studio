@@ -28,14 +28,21 @@ initEngine().then(
   },
 );
 
-/* ---------- 프리셋 ---------- */
+/* ---------- 프리셋 (강의 회차별 그룹) ---------- */
 {
   const sel = $("preset") as HTMLSelectElement;
+  let curGroup = "";
   for (const p of PRESETS) {
+    if (p.group !== curGroup) {
+      curGroup = p.group;
+      const og = document.createElement("optgroup");
+      og.label = curGroup;
+      sel.appendChild(og);
+    }
     const o = document.createElement("option");
     o.value = p.id;
     o.textContent = p.name;
-    sel.appendChild(o);
+    sel.lastElementChild!.appendChild(o);
   }
   editor.value = PRESETS[0].code;
   $("btn-load").addEventListener("click", () => {

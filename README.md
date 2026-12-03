@@ -87,7 +87,9 @@ solve simulate stationary 이름.avail warmup 2000 batches 30 batchlen 500; // b
 표현식은 산술(`+ - * /`), 비교, 논리(`&& || !`), `min/max/abs`, 마킹 `#Place`,
 순간 발화율 `rate(T)`를 지원합니다. 시간 단위는 무차원입니다(모델 관례를 따름).
 
-예제는 [`examples/`](examples/) 디렉토리를 참고하세요.
+예제는 [`examples/`](examples/) 디렉토리를 참고하세요 —
+[예제 갤러리](examples/README.md)에서 강의 18회차 주제와 기준값까지 함께 정리되어 있고,
+웹 앱의 예제 선택 상자도 같은 회차 그룹으로 묶여 있습니다.
 
 ## 개발
 

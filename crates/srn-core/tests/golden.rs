@@ -530,3 +530,34 @@ solve simulate transient srcnet.n at [5, 10] reps 200 seed 5;";
         other => panic!("무한 net sim 아님: {other:?}"),
     }
 }
+
+#[test]
+fn capacity_choice_mm1k() {
+    // 18회차 종합 예제: M/M/1/K ρ=0.8의 만원 확률·평균 고객·처리율
+    let mk = |cap: usize| {
+        format!(
+            "param arr = 0.8;
+net mm{cap} {{
+    place Sys tokens 0;
+    timed Arrive {{ out Sys; rate arr; guard #Sys < {cap}; }}
+    timed Serve  {{ in Sys; mean 1; }}
+    reward full       = P{{ #Sys == {cap} }};
+    reward mean_n     = E{{ #Sys }};
+    reward throughput = E{{ rate(Serve) }};
+}}
+solve stationary mm{cap}.full;
+solve stationary mm{cap}.mean_n;
+solve stationary mm{cap}.throughput;"
+        )
+    };
+    let cases = [
+        (1usize, 0.444444444, 0.444444444, 0.444444444),
+        (3, 0.173441734, 1.224932249, 0.661246612),
+    ];
+    for (cap, full, mean_n, thr) in cases {
+        let out = run(&mk(cap));
+        assert!((stationary_value(&out, 0) - full).abs() < 1e-6, "K={cap} full");
+        assert!((stationary_value(&out, 1) - mean_n).abs() < 1e-6, "K={cap} mean_n");
+        assert!((stationary_value(&out, 2) - thr).abs() < 1e-6, "K={cap} throughput");
+    }
+}

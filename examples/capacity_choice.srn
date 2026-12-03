@@ -1,0 +1,42 @@
+// 종합 예제 ②(18회차): 차단 확률 목표(만원 20% 미만)를 만족하는 최소 용량 고르기.
+// M/M/1/K, 도착률 λ=0.8/h, 서비스율 μ=1/h (ρ=0.8). 도착률·서비스율은 고정한다.
+// 만원 확률 π_K = (1-ρ)ρ^K/(1-ρ^(K+1)):
+//   K=1 → 0.444444, K=2 → 0.262295, K=3 → 0.173442.
+// 결론: 목표 20% 미만을 만족하는 최소 용량은 K=3.
+param arr = 0.8;
+
+net mm11 {
+    place Sys tokens 0;
+    timed Arrive { out Sys; rate arr; guard #Sys < 1; }
+    timed Serve  { in Sys; mean 1; }
+    reward full       = P{ #Sys == 1 };
+    reward mean_n     = E{ #Sys };
+    reward throughput = E{ rate(Serve) };
+}
+net mm12 {
+    place Sys tokens 0;
+    timed Arrive { out Sys; rate arr; guard #Sys < 2; }
+    timed Serve  { in Sys; mean 1; }
+    reward full       = P{ #Sys == 2 };
+    reward mean_n     = E{ #Sys };
+    reward throughput = E{ rate(Serve) };
+}
+net mm13 {
+    place Sys tokens 0;
+    timed Arrive { out Sys; rate arr; guard #Sys < 3; }
+    timed Serve  { in Sys; mean 1; }
+    reward full       = P{ #Sys == 3 };
+    reward mean_n     = E{ #Sys };
+    reward throughput = E{ rate(Serve) };
+}
+solve stationary mm11.full;
+solve stationary mm11.mean_n;
+solve stationary mm11.throughput;
+solve stationary mm12.full;
+solve stationary mm12.mean_n;
+solve stationary mm12.throughput;
+solve stationary mm13.full;
+solve stationary mm13.mean_n;
+solve stationary mm13.throughput;
+// 시뮬레이션 교차 검증: K=3의 만원 확률
+solve simulate stationary mm13.full warmup 5000 batches 30 batchlen 1000 seed 18;

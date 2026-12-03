@@ -1,0 +1,36 @@
+// 종합 예제 ①(17회차): 수리 인력을 한 명 더 배치하면 가용도가 얼마나 바뀌는가?
+// 기준 crew1: 인력 1명 — 두 건이 동시에 수리되지 않는다.
+// 비교 crew2: 인력 2명 — 두 장비가 모두 고장 나도 두 건이 병렬로 수리된다.
+// 기대 결과: any_up 0.983607 → 0.991736, mean_up 1.803279 → 1.818182.
+param fail_mean = 100;
+param repair_mean = 10;
+
+net crew1 {
+    place Up tokens 2;
+    place Down tokens 0;
+    place Crew tokens 1;
+    timed Fail   { in Up; out Down; mean fail_mean; server infinite; }
+    timed Repair { in Down, Crew; out Up, Crew; mean repair_mean; }
+    reward any_up = P{ #Up > 0 };
+    reward mean_up = E{ #Up };
+}
+net crew2 {
+    place Up tokens 2;
+    place Down tokens 0;
+    place Crew tokens 2;
+    timed Fail   { in Up; out Down; mean fail_mean; server infinite; }
+    timed Repair { in Down, Crew; out Up, Crew; mean repair_mean; server infinite; }
+    reward any_up = P{ #Up > 0 };
+    reward mean_up = E{ #Up };
+}
+// 정확 해석: 두 모델의 정상상태 지표
+solve stationary crew1.any_up;
+solve stationary crew1.mean_up;
+solve stationary crew2.any_up;
+solve stationary crew2.mean_up;
+// 구조 확인: 불변량(#Up + #Down = 2, #Crew 보존)과 도달 그래프·행렬
+solve invariants crew1;
+solve reachability crew1;
+solve matrices crew1;
+// 시뮬레이션 교차 검증: crew1의 평균 작동 대수(신뢰구간이 해석값을 감싸는지)
+solve simulate stationary crew1.mean_up warmup 5000 batches 30 batchlen 500 seed 17;
