@@ -120,6 +120,24 @@ function render(out: ReturnType<typeof runProgram>, dtMs: number) {
         for (const p of r.points) lines.push(`SWEEP,${r.net},${r.param},${fmt(p.x)},${fmt(p.v)}`);
         break;
       }
+      case "simtransient":
+        series.push({
+          name: `${r.net}.${r.reward} (시뮬 ${r.reps}회)`,
+          points: r.points.map((p) => ({ t: p.t, v: p.mean, hw: p.hw })),
+        });
+        for (const p of r.points) {
+          lines.push(`SIM,${r.net},${r.reward},${fmt(p.t)},${fmt(p.mean)},${fmt(p.hw)},${r.reps}`);
+        }
+        break;
+      case "simstationary":
+        scalars.push(card(
+          `${r.net}.${r.reward} 시뮬 정상상태 (${r.batches}×${fmt(r.batchlen)}, warm-up ${fmt(r.warmup)})`,
+          `${fmt(r.mean)} ± ${fmt(r.hw)}`,
+        ));
+        lines.push(
+          `SIMSTAT,${r.net},${r.reward},${fmt(r.warmup)},${r.batches},${fmt(r.batchlen)},${fmt(r.mean)},${fmt(r.hw)}`,
+        );
+        break;
       case "error":
         scalars.push(errCard(`${r.solve}: ${r.message}`));
         lines.push(`ERROR,${r.solve},${r.message}`);
@@ -165,7 +183,8 @@ function fillTable(series: Series[]) {
     for (const p of s.points) {
       if (++n > 200) break;
       const tr = document.createElement("tr");
-      const c = [s.name, String(p.t), String(p.v)];
+      const val = p.hw != null && p.hw > 0 ? `${String(p.v)} ±${String(p.hw)}` : String(p.v);
+      const c = [s.name, String(p.t), val];
       for (const v of c) {
         const td = document.createElement("td");
         td.textContent = v;

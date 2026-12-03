@@ -31,6 +31,23 @@ export type RunOut =
       solve_kind: "stationary" | "mtta";
       points: { x: number; v: number }[];
     }
+  | {
+      kind: "simtransient";
+      net: string;
+      reward: string;
+      reps: number;
+      points: { t: number; mean: number; hw: number }[];
+    }
+  | {
+      kind: "simstationary";
+      net: string;
+      reward: string;
+      warmup: number;
+      batches: number;
+      batchlen: number;
+      mean: number;
+      hw: number;
+    }
   | { kind: "error"; solve: string; message: string };
 
 export interface PlaceInfo { name: string; tokens: number }
@@ -48,6 +65,7 @@ export interface NetOut {
 }
 export interface SolveEcho {
   kind: string; net: string; reward?: string; times?: number[]; from?: number; to?: number; param?: string;
+  reps?: number; seed?: number; warmup?: number; batches?: number; batchlen?: number;
 }
 export interface Output { ok: boolean; nets: NetOut[]; runs: RunOut[]; solves: SolveEcho[]; error: string | null }
 

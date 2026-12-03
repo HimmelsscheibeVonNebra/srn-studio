@@ -125,6 +125,21 @@ fn emit_result_lines(out: &srn_core::Output) {
                     println!("SWEEP,{net},{},{},{}", param, fmt(p.x), fmt(p.v));
                 }
             }
+            RunOut::SimTransient { net, reward, reps, points } => {
+                for p in points {
+                    println!("SIM,{net},{reward},{},{},{},{}", fmt(p.t), fmt(p.mean), fmt(p.hw), reps);
+                }
+            }
+            RunOut::SimStationary { net, reward, warmup, batches, batchlen, mean, hw } => {
+                println!(
+                    "SIMSTAT,{net},{reward},{},{},{},{},{}",
+                    fmt(*warmup),
+                    batches,
+                    fmt(*batchlen),
+                    fmt(*mean),
+                    fmt(*hw)
+                );
+            }
             RunOut::Error { solve, message } => {
                 eprintln!("ERROR,{solve},{message}");
             }

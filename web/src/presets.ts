@@ -134,6 +134,26 @@ solve sweep stationary single.avail over repair_mean from 5 to 30 step 5;
 solve sweep stationary crew1.any_up over repair_mean from 5 to 30 step 5;`,
   },
   {
+    id: "simulation_ci",
+    name: "시뮬레이션 · 반복실행 CI vs 해석해",
+    note: "오차막대(95% CI)가 해석 곡선을 감싸는지 확인",
+    code: `// 몬테카를로 시뮬레이션과 해석해를 나란히 놓고 비교한다.
+// 과도: 독립 반복 실행(reps) + t-분포 95% 신뢰구간.
+// 정상상태: warm-up 제거 후 batch means.
+// seed를 고정하면 결과가 재현된다.
+net single {
+    place Up tokens 1;
+    place Down tokens 0;
+    timed Fail   { in Up;    out Down; mean 100; }
+    timed Repair { in Down;  out Up;   mean 10;  }
+    reward avail = P{ #Up == 1 };
+}
+solve simulate transient single.avail at [1, 5, 10, 20, 50, 100, 200] reps 1000 seed 42;
+solve simulate stationary single.avail warmup 2000 batches 30 batchlen 500 seed 42;
+solve transient single.avail at [1, 5, 10, 20, 50, 100, 200];
+solve stationary single.avail;`,
+  },
+  {
     id: "erlang",
     name: "지수 수리 vs Erlang(2단계) 수리",
     note: "같은 평균 10h, 시점별 완료확률 비교",

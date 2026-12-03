@@ -7,6 +7,7 @@
 //! - 누적 보상: 적응적 심프슨
 //! - 평균 흡수시간: 선형 연립방정식
 //! - P-불변량: Martinez-Silva
+//! - 시뮬레이션: 이산사건(xoshiro256++ RNG, 반복 실행·batch means 신뢰구간)
 
 pub mod analysis;
 pub mod expr;
@@ -16,6 +17,7 @@ pub mod model;
 pub mod program;
 pub mod reach;
 pub mod semantics;
+pub mod sim;
 pub mod structs;
 
 pub use program::{run_program, Output};

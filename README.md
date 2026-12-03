@@ -18,6 +18,10 @@
 - **도달성 그래프** — 전체 상태와 간선을 vanishing(점선)·tangible으로 구분해 시각화,
   간선에는 전이율 λ 또는 즉시 확률 p를 표기
 - **구조 행렬** — Pre/Post/Incidence(C = Post − Pre) 행렬 뷰
+- **시뮬레이션(DES)** — 상태공간과 무관하게 트라젝토리로 추정.
+  과도는 독립 반복 실행 + t-분포 95% 신뢰구간, 정상상태는 warm-up 제거 + batch means.
+  고정 seed로 재현 가능하며, 무한 상태공간 net(소스 전이)도 시뮬레이션은 동작한다
+- **`solve sweep` 민감도 분석** — param을 연속으로 바꿔 지표 곡선 생성
 - P-불변량(Martinez–Silva)
 - **그래픽 네트 편집기** — 버튼으로 장소·전이 추가, ◇ 핸들을 끌어 아치 연결,
   클릭으로 속성(이름·토큰·mean/rate·weight·priority·server·guard·다중성·역할) 편집.
@@ -76,6 +80,8 @@ solve reachability 이름;                           // 도달성 그래프(상�
 solve matrices 이름;                               // Pre/Post/Incidence 행렬
 solve sweep stationary 이름.avail over PARAM from 5 to 30 step 5;  // 민감도
 solve sweep mtta 이름 over PARAM at [50, 100, 200];
+solve simulate transient 이름.avail at [10, 50, 200] reps 1000 seed 42;   // 몬테카를로+95% CI
+solve simulate stationary 이름.avail warmup 2000 batches 30 batchlen 500; // batch means CI
 ```
 
 표현식은 산술(`+ - * /`), 비교, 논리(`&& || !`), `min/max/abs`, 마킹 `#Place`,

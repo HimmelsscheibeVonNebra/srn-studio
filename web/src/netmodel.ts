@@ -26,6 +26,7 @@ export interface EditReward { name: string; agg: "P" | "E"; text: string }
 export interface EditNet { name: string; places: EditPlace[]; trans: EditTrans[]; rewards: EditReward[] }
 export interface EditSolve {
   kind: string; net: string; reward?: string; times?: number[]; from?: number; to?: number; param?: string;
+  reps?: number; seed?: number; warmup?: number; batches?: number; batchlen?: number;
 }
 export interface EditProgram { nets: EditNet[]; solves: EditSolve[] }
 
@@ -78,6 +79,7 @@ export function fromOutput(out: Output): EditProgram {
     })),
     solves: out.solves.map((s) => ({
       kind: s.kind, net: s.net, reward: s.reward, times: s.times, from: s.from, to: s.to, param: s.param,
+      reps: s.reps, seed: s.seed, warmup: s.warmup, batches: s.batches, batchlen: s.batchlen,
     })),
   };
 }
@@ -136,6 +138,13 @@ export function toDsl(p: EditProgram): string {
       chunks.push(s.reward
         ? `solve sweep stationary ${s.net}.${s.reward} over ${s.param} at [${(s.times ?? []).map(num).join(", ")}];`
         : `solve sweep mtta ${s.net} over ${s.param} at [${(s.times ?? []).map(num).join(", ")}];`);
+    } else if (s.kind === "simulate-transient") {
+      chunks.push(`solve simulate transient ${s.net}.${s.reward} at [${(s.times ?? []).map(num).join(", ")}]` +
+        ` reps ${s.reps ?? 200}${s.seed != null ? ` seed ${s.seed}` : ""};`);
+    } else if (s.kind === "simulate-stationary") {
+      chunks.push(`solve simulate stationary ${s.net}.${s.reward}` +
+        ` warmup ${num(s.warmup ?? 1000)} batches ${s.batches ?? 20} batchlen ${num(s.batchlen ?? 500)}` +
+        `${s.seed != null ? ` seed ${s.seed}` : ""};`);
     } else {
       chunks.push(`solve ${s.kind} ${s.net};`);
     }

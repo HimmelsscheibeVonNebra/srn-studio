@@ -304,6 +304,8 @@ pub enum ASolve {
     Invariants { net: String },
     Reachability { net: String },
     Matrices { net: String },
+    SimTransient { net: String, reward: String, times: Vec<f64>, reps: usize, seed: u64 },
+    SimStationary { net: String, reward: String, warmup: f64, batches: usize, batchlen: f64, seed: u64 },
     Sweep {
         /// "stationary" | "mtta"
         kind: String,
@@ -846,6 +848,87 @@ impl Parser {
         } else if self.kw("matrices") {
             let (net, _) = self.ident("'matrices' 뒤 net 이름")?;
             ASolve::Matrices { net }
+        } else if self.kw("simulate") {
+            if self.kw("transient") {
+                let (net, reward) = self.parse_dotted()?;
+                self.expect_kw("at")?;
+                let mut times = Vec::new();
+                if self.eat(&Tok::LBracket) {
+                    loop {
+                        let v = self.parse_const()?;
+                        if v < 0.0 {
+                            return self.err("시점은 0 이상이어야 합니다");
+                        }
+                        times.push(v);
+                        if !self.eat(&Tok::Comma) {
+                            break;
+                        }
+                    }
+                    self.expect(Tok::RBracket, "']'")?;
+                } else {
+                    times.push(self.parse_const()?);
+                }
+                if times.is_empty() {
+                    return self.err("시점 목록이 비어 있습니다");
+                }
+                let mut reps = 200.0_f64;
+                let mut seed = 1.0_f64;
+                loop {
+                    if self.kw("reps") {
+                        reps = self.parse_const()?;
+                    } else if self.kw("seed") {
+                        seed = self.parse_const()?;
+                    } else {
+                        break;
+                    }
+                }
+                if reps.fract() != 0.0 || reps < 2.0 || reps > 100_000.0 {
+                    return self.err("reps는 2 이상 100000 이하의 정수여야 합니다");
+                }
+                if seed.fract() != 0.0 || seed < 0.0 || seed > 9e15 {
+                    return self.err("seed는 0 이상의 정수여야 합니다");
+                }
+                ASolve::SimTransient {
+                    net, reward, times, reps: reps as usize, seed: seed as u64,
+                }
+            } else if self.kw("stationary") {
+                let (net, reward) = self.parse_dotted()?;
+                let mut warmup = 1000.0_f64;
+                let mut batches = 20.0_f64;
+                let mut batchlen = 500.0_f64;
+                let mut seed = 1.0_f64;
+                loop {
+                    if self.kw("warmup") {
+                        warmup = self.parse_const()?;
+                    } else if self.kw("batches") {
+                        batches = self.parse_const()?;
+                    } else if self.kw("batchlen") {
+                        batchlen = self.parse_const()?;
+                    } else if self.kw("seed") {
+                        seed = self.parse_const()?;
+                    } else {
+                        break;
+                    }
+                }
+                if warmup < 0.0 {
+                    return self.err("warmup은 0 이상이어야 합니다");
+                }
+                if batches.fract() != 0.0 || batches < 2.0 || batches > 10_000.0 {
+                    return self.err("batches는 2 이상 10000 이하의 정수여야 합니다");
+                }
+                if batchlen <= 0.0 {
+                    return self.err("batchlen은 양수여야 합니다");
+                }
+                if seed.fract() != 0.0 || seed < 0.0 || seed > 9e15 {
+                    return self.err("seed는 0 이상의 정수여야 합니다");
+                }
+                ASolve::SimStationary {
+                    net, reward, warmup,
+                    batches: batches as usize, batchlen, seed: seed as u64,
+                }
+            } else {
+                return self.err("simulate는 transient 또는 stationary입니다");
+            }
         } else if self.kw("sweep") {
             let kind_s;
             let net;
@@ -944,6 +1027,8 @@ pub enum SolveSpec {
     Invariants { net: usize },
     Reachability { net: usize },
     Matrices { net: usize },
+    SimTransient { net: usize, reward: usize, times: Vec<f64>, reps: usize, seed: u64 },
+    SimStationary { net: usize, reward: usize, warmup: f64, batches: usize, batchlen: f64, seed: u64 },
     Sweep {
         kind: &'static str, // "stationary" | "mtta"
         net: usize,
@@ -1095,6 +1180,27 @@ pub fn compile(ast: Ast) -> Result<Program, SyntaxError> {
             ASolve::Invariants { net } => SolveSpec::Invariants { net: net_idx(net, 0)? },
             ASolve::Reachability { net } => SolveSpec::Reachability { net: net_idx(net, 0)? },
             ASolve::Matrices { net } => SolveSpec::Matrices { net: net_idx(net, 0)? },
+            ASolve::SimTransient { net, reward, times, reps, seed } => {
+                let ni = net_idx(net, 0)?;
+                SolveSpec::SimTransient {
+                    net: ni,
+                    reward: reward_idx(ni, reward)?,
+                    times: times.clone(),
+                    reps: *reps,
+                    seed: *seed,
+                }
+            }
+            ASolve::SimStationary { net, reward, warmup, batches, batchlen, seed } => {
+                let ni = net_idx(net, 0)?;
+                SolveSpec::SimStationary {
+                    net: ni,
+                    reward: reward_idx(ni, reward)?,
+                    warmup: *warmup,
+                    batches: *batches,
+                    batchlen: *batchlen,
+                    seed: *seed,
+                }
+            }
             ASolve::Sweep { kind, net, reward, param, values } => {
                 let ni = net_idx(net, 0)?;
                 let static_kind: &'static str = match kind.as_str() {

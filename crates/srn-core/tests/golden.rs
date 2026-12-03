@@ -455,3 +455,78 @@ solve sweep mtta life over fail_mean at [50, 100, 200];";
         srn_core::program::RunOut::Error { .. }
     ));
 }
+
+#[test]
+fn simulate_transient_and_stationary_single_machine() {
+    // 시뮬레이션 추정치는 해석값 10/11 근처여야 한다(고정 seed → 결정론적).
+    let src = "\
+net single {
+    place Up tokens 1;
+    place Down tokens 0;
+    timed Fail   { in Up; out Down; mean 100; }
+    timed Repair { in Down; out Up; mean 10; }
+    reward avail = P{ #Up == 1 };
+}
+solve simulate transient single.avail at [10, 50, 200] reps 2000 seed 7;
+solve simulate stationary single.avail warmup 2000 batches 30 batchlen 500 seed 11;";
+    let out = run(src);
+    match &out.runs[0] {
+        srn_core::program::RunOut::SimTransient { points, reps, .. } => {
+            assert_eq!(*reps, 2000);
+            assert_eq!(points.len(), 3);
+            // t=200: 해석값 0.9091 근처, CI 반폭은 0 이상 유의미한 크기
+            assert!((points[2].mean - 10.0 / 11.0).abs() < 0.03, "t=200: {:?}", points[2]);
+            assert!(points[2].hw > 0.0 && points[2].hw < 0.05, "hw: {:?}", points[2]);
+            // t=10(초기 과도)은 해석값 0.9091보다 훨씬 높아야 한다
+            assert!(points[0].mean > 0.93, "t=10: {:?}", points[0]);
+        }
+        other => panic!("sim-transient 아님: {other:?}"),
+    }
+    match &out.runs[1] {
+        srn_core::program::RunOut::SimStationary { mean, hw, batches, .. } => {
+            assert_eq!(*batches, 30);
+            assert!((mean - 10.0 / 11.0).abs() < 0.02, "batch means mean: {mean}");
+            assert!(*hw > 0.0 && *hw < 0.05, "hw: {hw}");
+        }
+        other => panic!("sim-stationary 아님: {other:?}"),
+    }
+}
+
+#[test]
+fn simulate_immediate_branch_and_unbounded_net() {
+    // immediate 분기 net: 장기 시뮬레이션으로 pa → 0.25 수렴
+    let src = "\
+net branch {
+    place Start tokens 1;
+    place A tokens 0;
+    place B tokens 0;
+    immediate GoA { in Start; out A; weight 1; }
+    immediate GoB { in Start; out B; weight 3; }
+    reward pa = P{ #A == 1 };
+}
+solve simulate transient branch.pa at [5] reps 4000 seed 3;";
+    let out = run(src);
+    match &out.runs[0] {
+        srn_core::program::RunOut::SimTransient { points, .. } => {
+            assert!((points[0].mean - 0.25).abs() < 0.03, "{:?}", points[0]);
+        }
+        other => panic!("sim 아님: {other:?}"),
+    }
+    // 무한 상태공간 net(소스 전이): 시뮬레이션은 동작해야 한다
+    let src2 = "\
+net srcnet {
+    place P tokens 0;
+    timed Gen { out P; rate 1; }
+    reward n = E{ #P };
+}
+solve simulate transient srcnet.n at [5, 10] reps 200 seed 5;";
+    let out2 = run(src2);
+    match &out2.runs[0] {
+        srn_core::program::RunOut::SimTransient { points, .. } => {
+            // Poisson(5)·Poisson(10) 평균 부근
+            assert!((points[0].mean - 5.0).abs() < 1.5, "{:?}", points[0]);
+            assert!((points[1].mean - 10.0).abs() < 2.5, "{:?}", points[1]);
+        }
+        other => panic!("무한 net sim 아님: {other:?}"),
+    }
+}

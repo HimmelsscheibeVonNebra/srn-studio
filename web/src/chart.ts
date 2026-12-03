@@ -1,8 +1,11 @@
 // 캔버스 시계열 차트 — net.reward 계열별 선 그리기. x는 시간 또는 sweep param.
+// 시뮬레이션 계열은 points에 hw(95% 신뢰구간 반폭)를 실어 오차막대를 그린다.
+
+export interface SeriesPoint { t: number; v: number; hw?: number }
 
 export interface Series {
   name: string;
-  points: { t: number; v: number }[];
+  points: SeriesPoint[];
   /** x축 라벨(시간이 아닌 sweep param 등). */
   xLabel?: string;
 }
@@ -26,7 +29,9 @@ export function drawChart(canvas: HTMLCanvasElement, series: Series[]): void {
   for (const s of series)
     for (const p of s.points) {
       tMin = Math.min(tMin, p.t); tMax = Math.max(tMax, p.t);
-      vMin = Math.min(vMin, p.v); vMax = Math.max(vMax, p.v);
+      // 오차막대까지 포함해 y 범위를 잡는다
+      vMin = Math.min(vMin, p.v - (p.hw ?? 0));
+      vMax = Math.max(vMax, p.v + (p.hw ?? 0));
     }
   if (vMax - vMin < 1e-9) { vMin -= 0.5; vMax += 0.5; }
   if (tMax - tMin < 1e-9) tMax = tMin + 1;
@@ -61,6 +66,16 @@ export function drawChart(canvas: HTMLCanvasElement, series: Series[]): void {
     ctx.stroke();
     ctx.fillStyle = color;
     for (const p of s.points) { ctx.beginPath(); ctx.arc(X(p.t), Y(p.v), 2.4, 0, 7); ctx.fill(); }
+    // 95% 신뢰구간 오차막대
+    for (const p of s.points) {
+      if (!p.hw || p.hw <= 0) continue;
+      const x = X(p.t), y1 = Y(p.v - p.hw), y2 = Y(p.v + p.hw);
+      ctx.strokeStyle = color; ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.moveTo(x, y1); ctx.lineTo(x, y2); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(x - 3, y1); ctx.lineTo(x + 3, y1); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(x - 3, y2); ctx.lineTo(x + 3, y2); ctx.stroke();
+      ctx.fillStyle = color;
+    }
   });
   let lx = pad.l + 6;
   ctx.font = "11px sans-serif"; ctx.textAlign = "left";

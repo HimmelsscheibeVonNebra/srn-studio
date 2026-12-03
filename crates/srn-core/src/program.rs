@@ -67,6 +67,23 @@ pub enum RunOut {
         kind: &'static str,
         points: Vec<SweepPoint>,
     },
+    /// 과도 시뮬레이션(독립 반복 실행 + 95% 신뢰구간).
+    SimTransient {
+        net: String,
+        reward: String,
+        reps: usize,
+        points: Vec<crate::sim::SimPoint>,
+    },
+    /// 정상상태 시뮬레이션(warm-up 제거 + batch means 신뢰구간).
+    SimStationary {
+        net: String,
+        reward: String,
+        warmup: f64,
+        batches: usize,
+        batchlen: f64,
+        mean: f64,
+        hw: f64,
+    },
     /// 개별 solve의 오류. 전체 프로그램을 죽이지 않고 결과에 섞어 돌려준다.
     Error {
         solve: String,
@@ -155,6 +172,16 @@ pub struct SolveEcho {
     pub to: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub param: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reps: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seed: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub warmup: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub batches: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub batchlen: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -239,6 +266,11 @@ fn run_program_inner(src: &str) -> Result<Output, Output> {
                 from: None,
                 to: None,
                 param: None,
+                reps: None,
+                seed: None,
+                warmup: None,
+                batches: None,
+                batchlen: None,
             },
             SolveSpec::Stationary { net, reward } => SolveEcho {
                 kind: "stationary",
@@ -248,6 +280,11 @@ fn run_program_inner(src: &str) -> Result<Output, Output> {
                 from: None,
                 to: None,
                 param: None,
+                reps: None,
+                seed: None,
+                warmup: None,
+                batches: None,
+                batchlen: None,
             },
             SolveSpec::Integral { net, reward, from, to } => SolveEcho {
                 kind: "integral",
@@ -257,6 +294,11 @@ fn run_program_inner(src: &str) -> Result<Output, Output> {
                 from: Some(*from),
                 to: Some(*to),
                 param: None,
+                reps: None,
+                seed: None,
+                warmup: None,
+                batches: None,
+                batchlen: None,
             },
             SolveSpec::Mtta { net } => SolveEcho {
                 kind: "mtta",
@@ -266,6 +308,11 @@ fn run_program_inner(src: &str) -> Result<Output, Output> {
                 from: None,
                 to: None,
                 param: None,
+                reps: None,
+                seed: None,
+                warmup: None,
+                batches: None,
+                batchlen: None,
             },
             SolveSpec::Invariants { net } => SolveEcho {
                 kind: "invariants",
@@ -275,6 +322,11 @@ fn run_program_inner(src: &str) -> Result<Output, Output> {
                 from: None,
                 to: None,
                 param: None,
+                reps: None,
+                seed: None,
+                warmup: None,
+                batches: None,
+                batchlen: None,
             },
             SolveSpec::Reachability { net } => SolveEcho {
                 kind: "reachability",
@@ -284,6 +336,11 @@ fn run_program_inner(src: &str) -> Result<Output, Output> {
                 from: None,
                 to: None,
                 param: None,
+                reps: None,
+                seed: None,
+                warmup: None,
+                batches: None,
+                batchlen: None,
             },
             SolveSpec::Matrices { net } => SolveEcho {
                 kind: "matrices",
@@ -293,6 +350,11 @@ fn run_program_inner(src: &str) -> Result<Output, Output> {
                 from: None,
                 to: None,
                 param: None,
+                reps: None,
+                seed: None,
+                warmup: None,
+                batches: None,
+                batchlen: None,
             },
             SolveSpec::Sweep { net, reward, param, values, .. } => SolveEcho {
                 kind: "sweep",
@@ -302,6 +364,39 @@ fn run_program_inner(src: &str) -> Result<Output, Output> {
                 from: None,
                 to: None,
                 param: Some(param.clone()),
+                reps: None,
+                seed: None,
+                warmup: None,
+                batches: None,
+                batchlen: None,
+            },
+            SolveSpec::SimTransient { net, reward, times, reps, seed } => SolveEcho {
+                kind: "simulate-transient",
+                net: program.nets[*net].net.name.clone(),
+                reward: Some(program.nets[*net].rewards[*reward].name.clone()),
+                times: Some(times.clone()),
+                from: None,
+                to: None,
+                param: None,
+                reps: Some(*reps),
+                seed: Some(*seed),
+                warmup: None,
+                batches: None,
+                batchlen: None,
+            },
+            SolveSpec::SimStationary { net, reward, warmup, batches, batchlen, seed } => SolveEcho {
+                kind: "simulate-stationary",
+                net: program.nets[*net].net.name.clone(),
+                reward: Some(program.nets[*net].rewards[*reward].name.clone()),
+                times: None,
+                from: None,
+                to: None,
+                param: None,
+                reps: None,
+                seed: Some(*seed),
+                warmup: Some(*warmup),
+                batches: Some(*batches),
+                batchlen: Some(*batchlen),
             },
         })
         .collect();
@@ -312,20 +407,13 @@ fn run_program_inner(src: &str) -> Result<Output, Output> {
 
     let mut nets_out = Vec::new();
     for cn in &program.nets {
-        let rg = match reach::reachability(&cn.net) {
-            Ok(r) => r,
-            Err(e) => {
-                return Err(Output {
-                    ok: false,
-                    nets: vec![],
-                    runs: vec![],
-                    solves: vec![],
-                    error: Some(format!("net {}: {e}", cn.net.name)),
-                })
-            }
+        // 도달성은 상태 요약 표시용. 무한 상태공간 net(소스 전이 등)은
+        // 표시만 0으로 두고 진행한다 — 시뮬레이션 solve는 여전히 가능해야 한다.
+        // 정확 해석 solve는 ctmc_of에서 자체적으로 오류를 낸다.
+        let (total, tangible) = match reach::reachability(&cn.net) {
+            Ok(rg) => (rg.markings.len(), rg.tangible_orig.len()),
+            Err(_) => (0, 0),
         };
-        let tangible = rg.tangible_orig.len();
-        let total = rg.markings.len();
         state_info[net_pos(&program, &cn.net.name)] = (total, tangible);
         nets_out.push(net_info(&cn.net, &cn.rewards, total, tangible));
     }
@@ -368,6 +456,12 @@ fn solve_desc(spec: &SolveSpec, program: &lang::Program) -> String {
         SolveSpec::Invariants { net } => format!("invariants {}", net_name(*net)),
         SolveSpec::Reachability { net } => format!("reachability {}", net_name(*net)),
         SolveSpec::Matrices { net } => format!("matrices {}", net_name(*net)),
+        SolveSpec::SimTransient { net, reward, .. } => {
+            format!("simulate transient {}.{}", net_name(*net), program.nets[*net].rewards[*reward].name)
+        }
+        SolveSpec::SimStationary { net, reward, .. } => {
+            format!("simulate stationary {}.{}", net_name(*net), program.nets[*net].rewards[*reward].name)
+        }
         SolveSpec::Sweep { kind, net, reward, param, .. } => {
             let target = match reward {
                 Some(r) => format!("{}.{}", net_name(*net), program.nets[*net].rewards[*r].name),
@@ -500,6 +594,34 @@ fn eval_solve(
                 pre: m.pre,
                 post: m.post,
                 incidence: m.incidence,
+            });
+        }
+        SolveSpec::SimTransient { net, reward, times, reps, seed } => {
+            // 시뮬레이션은 상태공간 없이 트라젝토리로 계산한다(도달성 불필요).
+            let cn = &program.nets[*net];
+            let rdef = &cn.rewards[*reward];
+            let points = crate::sim::simulate_transient(&cn.net, rdef, times, *reps, *seed)?;
+            runs.push(RunOut::SimTransient {
+                net: net_name(*net),
+                reward: rdef.name.clone(),
+                reps: *reps,
+                points,
+            });
+        }
+        SolveSpec::SimStationary { net, reward, warmup, batches, batchlen, seed } => {
+            let cn = &program.nets[*net];
+            let rdef = &cn.rewards[*reward];
+            let (mean, hw) = crate::sim::simulate_stationary(
+                &cn.net, rdef, *warmup, *batches, *batchlen, *seed,
+            )?;
+            runs.push(RunOut::SimStationary {
+                net: net_name(*net),
+                reward: rdef.name.clone(),
+                warmup: *warmup,
+                batches: *batches,
+                batchlen: *batchlen,
+                mean,
+                hw,
             });
         }
         SolveSpec::Sweep { kind, net, reward, param, values } => {
